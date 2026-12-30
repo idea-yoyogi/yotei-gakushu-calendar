@@ -1,0 +1,2816 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>予定・学習 カレンダー</title>
+  <meta name="description" content="予定と学習記録を分けて管理できるカレンダー">
+  <meta name="theme-color" content="#edf1f7">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <style>
+    /* =====================================================================
+       基本トークン ＆ レイヤー分離
+       z-index:
+         0  Canvas背景
+         1  背景ディマー層
+         10 アプリ本体 (#app)
+         30 下部モード切替バー・学習設定ボタン・背景復帰ボタン
+         40 学習設定パネル
+         50 モバイルドロワー背景・本体
+         60 目標 / 実績モーダル
+    ===================================================================== */
+    :root {
+      --accent: #e24930;
+      --accent-hover: #c93d26;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+
+      /* アクティブページ別・動的更新変数 */
+      --panel-bg: rgba(255, 255, 255, 0.25);
+      --panel-border: rgba(15, 23, 42, 0.14);
+      --panel-blur: 0px;
+      --card-bg: rgba(255, 255, 255, 0.90);
+      --card-border: rgba(15, 23, 42, 0.12);
+      --card-hover: rgba(255, 255, 255, 0.98);
+      --dimmer-alpha: 0;
+
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #475569;
+      --text-shadow: 0 0 6px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(255, 255, 255, 0.72);
+
+      --sat-color: #2563eb;
+      --sun-color: #dc2626;
+      --selected-border: #e24930;
+      --today-bg: #e24930;
+      --today-text: #ffffff;
+      --input-bg: rgba(255, 255, 255, 0.94);
+      --btn-bg: rgba(255, 255, 255, 0.54);
+      --btn-hover: rgba(255, 255, 255, 0.86);
+      --drawer-bg: #f8fafc;
+      --drawer-border: rgba(15, 23, 42, 0.16);
+    }
+
+    body[data-page="study"] {
+      --text-primary: #f8fafc;
+      --text-secondary: #e2e8f0;
+      --text-muted: #cbd5e1;
+      --text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 10px rgba(0, 0, 0, 0.78);
+
+      --sat-color: #60a5fa;
+      --sun-color: #f87171;
+      --selected-border: #60a5fa;
+      --today-bg: #e24930;
+      --today-text: #ffffff;
+      --input-bg: rgba(12, 17, 29, 0.88);
+      --btn-bg: rgba(12, 17, 29, 0.42);
+      --btn-hover: rgba(30, 41, 59, 0.84);
+      --drawer-bg: #0c111d;
+      --drawer-border: rgba(255, 255, 255, 0.22);
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Meiryo", sans-serif;
+      color: var(--text-primary);
+      background-color: #edf1f7;
+    }
+
+    body[data-page="study"] {
+      background-color: #070a12;
+    }
+
+    /* 1. フルスクリーン背景Canvas (z-index: 0) */
+    #bgCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 0;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* 2. 背景ディマー層 (z-index: 1) */
+    #bgDimmer {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background-color: rgba(0, 0, 0, var(--dimmer-alpha));
+      transition: background-color 0.14s ease;
+    }
+
+    /* 3. アプリ本体 (z-index: 10) */
+    #app {
+      position: relative;
+      z-index: 10;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 12px 16px 76px 16px;
+      gap: 10px;
+      opacity: 1;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+
+    body.peek-mode #app {
+      opacity: 0;
+      pointer-events: none;
+      transform: scale(0.992);
+    }
+
+    .panel-surface {
+      background-color: var(--panel-bg);
+      backdrop-filter: blur(var(--panel-blur));
+      -webkit-backdrop-filter: blur(var(--panel-blur));
+      border: 1px solid var(--panel-border);
+      border-radius: var(--radius-lg);
+      text-shadow: var(--text-shadow);
+    }
+
+    /* 上部ヘッダー */
+    .app-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .nav-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .month-title {
+      margin: 0;
+      font-size: clamp(1.08rem, 2.0vw, 1.44rem);
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      min-width: 124px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .icon-btn, .pill-btn {
+      appearance: none;
+      border: 1px solid var(--panel-border);
+      background-color: var(--btn-bg);
+      color: var(--text-primary);
+      text-shadow: var(--text-shadow);
+      border-radius: var(--radius-sm);
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px 11px;
+      min-height: 34px;
+      white-space: nowrap;
+      transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+
+    .icon-btn:hover, .pill-btn:hover {
+      background-color: var(--btn-hover);
+      border-color: var(--accent);
+    }
+
+    .icon-btn:active, .pill-btn:active {
+      transform: scale(0.96);
+    }
+
+    .icon-btn {
+      width: 34px;
+      padding: 0;
+      font-size: 1.05rem;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    /* 学習ページのみ時計のすぐ左側に表示する「目標」「実績」 */
+    .study-actions {
+      display: none;
+      align-items: center;
+      gap: 6px;
+    }
+
+    body[data-page="study"] .study-actions {
+      display: inline-flex;
+    }
+
+    .study-btn {
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-size: 0.82rem;
+      font-weight: 800;
+    }
+
+    .study-btn.goal-btn {
+      border-color: rgba(226, 73, 48, 0.88);
+    }
+
+    .study-btn.actual-btn {
+      border-color: rgba(96, 165, 250, 0.88);
+    }
+
+    .goal-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: #22c55e;
+      display: none;
+    }
+
+    .goal-dot.visible {
+      display: inline-block;
+    }
+
+    .digital-clock {
+      text-align: right;
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+      padding: 0 2px;
+    }
+
+    .clock-date {
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .clock-time {
+      font-size: 1.04rem;
+      font-weight: 800;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      letter-spacing: 0.03em;
+    }
+
+    /* 背景鑑賞モード復帰ボタン (z-index: 30) */
+    .peek-exit-btn {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 30;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--panel-border);
+      background-color: var(--btn-bg);
+      color: var(--text-primary);
+      text-shadow: var(--text-shadow);
+      font-size: 0.84rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    body.peek-mode .peek-exit-btn {
+      display: inline-flex;
+    }
+
+    /* メインワークスペース */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 10px;
+    }
+
+    /* カレンダー領域 */
+    .calendar-panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 10px;
+      overflow: hidden;
+    }
+
+    .weekdays-row {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      margin-bottom: 5px;
+      flex-shrink: 0;
+    }
+
+    .weekday-label {
+      text-align: center;
+      font-size: 0.78rem;
+      font-weight: 800;
+      padding: 2px;
+      color: var(--text-secondary);
+    }
+
+    .weekday-label.sat { color: var(--sat-color); }
+    .weekday-label.sun { color: var(--sun-color); }
+
+    .days-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      grid-template-rows: repeat(6, 1fr);
+      gap: 4px;
+    }
+
+    /* 日付カード */
+    .day-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      min-width: 0;
+      min-height: 0;
+      padding: 5px 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--card-border);
+      background-color: var(--card-bg);
+      color: var(--text-primary);
+      text-shadow: var(--text-shadow);
+      cursor: pointer;
+      overflow: hidden;
+      text-align: left;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .day-card:hover {
+      background-color: var(--card-hover);
+      border-color: var(--selected-border);
+    }
+
+    .day-card.is-other-month {
+      opacity: 0.45;
+    }
+
+    .day-card.is-today {
+      border: 1.5px solid var(--today-bg);
+    }
+
+    .day-card.is-selected {
+      border: 2px solid var(--selected-border);
+    }
+
+    .day-card.is-goal-met {
+      box-shadow: inset 0 0 0 1.5px rgba(34, 197, 94, 0.85);
+    }
+
+    .day-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 3px;
+      margin-bottom: 3px;
+      flex-shrink: 0;
+    }
+
+    .day-num {
+      font-size: 0.85rem;
+      font-weight: 800;
+      line-height: 1;
+      min-width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .day-card.is-sat .day-num { color: var(--sat-color); }
+    .day-card.is-sun .day-num,
+    .day-card.is-holiday .day-num { color: var(--sun-color); }
+
+    .day-card.is-today .day-num {
+      background-color: var(--today-bg);
+      color: var(--today-text);
+      text-shadow: none;
+    }
+
+    .holiday-name {
+      font-size: 0.62rem;
+      font-weight: 700;
+      color: var(--sun-color);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .event-pill {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.65rem;
+      font-weight: 700;
+      line-height: 1.25;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background-color: rgba(15, 23, 42, 0.08);
+      text-shadow: none;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .event-pill.is-done {
+      text-decoration: line-through;
+      opacity: 0.55;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .event-more {
+      font-size: 0.61rem;
+      font-weight: 700;
+      color: var(--text-secondary);
+      padding-left: 2px;
+    }
+
+    .study-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      align-self: flex-start;
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      background-color: rgba(56, 189, 248, 0.28);
+      border: 1px solid rgba(96, 165, 250, 0.72);
+      color: #e0f2fe;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+    }
+
+    .study-badge.met {
+      background-color: rgba(22, 163, 74, 0.45);
+      border-color: rgba(74, 222, 128, 0.90);
+      color: #dcfce7;
+    }
+
+    /* 右側サイドパネル */
+    .side-panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 13px;
+      gap: 10px;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--panel-border);
+      padding-bottom: 8px;
+      flex-shrink: 0;
+    }
+
+    .selected-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .holiday-badge {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      background-color: rgba(220, 38, 38, 0.16);
+      border: 1px solid rgba(220, 38, 38, 0.45);
+      color: var(--sun-color);
+    }
+
+    .drawer-close {
+      display: none;
+    }
+
+    .study-summary {
+      padding: 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--card-border);
+      background-color: var(--card-bg);
+      color: var(--text-primary);
+      text-shadow: var(--text-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .summary-book {
+      font-size: 0.78rem;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .summary-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .stat-box {
+      padding: 5px 4px;
+      border-radius: 8px;
+      background-color: rgba(255, 255, 255, 0.08);
+      text-align: center;
+    }
+
+    .stat-label {
+      font-size: 0.62rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .stat-val {
+      font-size: 0.90rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background-color: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #e24930, #38bdf8);
+      transition: width 0.25s ease;
+    }
+
+    .summary-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .mini-btn {
+      appearance: none;
+      border: 1px solid var(--panel-border);
+      background-color: rgba(255, 255, 255, 0.14);
+      color: inherit;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .mini-btn:hover {
+      background-color: rgba(255, 255, 255, 0.24);
+    }
+
+    .side-form {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .form-input {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--card-border);
+      background-color: var(--input-bg);
+      color: var(--text-primary);
+      font-size: 0.84rem;
+      font-family: inherit;
+      outline: none;
+      text-shadow: none;
+    }
+
+    .form-input:focus {
+      border-color: var(--accent);
+    }
+
+    .form-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .time-input {
+      width: 112px;
+      flex-shrink: 0;
+    }
+
+    .color-picker {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .color-swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .color-swatch.active {
+      border-color: var(--text-primary);
+      transform: scale(1.14);
+    }
+
+    .submit-btn {
+      appearance: none;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background-color: var(--accent);
+      color: #ffffff;
+      font-size: 0.84rem;
+      font-weight: 800;
+      padding: 8px 12px;
+      cursor: pointer;
+      text-shadow: none;
+    }
+
+    .submit-btn:hover {
+      background-color: var(--accent-hover);
+    }
+
+    .panel-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+
+    .section-label {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .empty-msg {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      text-align: center;
+      padding: 12px 6px;
+    }
+
+    .list-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--card-border);
+      background-color: var(--card-bg);
+      color: var(--text-primary);
+      text-shadow: none;
+    }
+
+    .list-item input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .list-body {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .list-title {
+      font-size: 0.84rem;
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .list-item.is-done .list-title {
+      text-decoration: line-through;
+      opacity: 0.56;
+    }
+
+    .list-sub {
+      font-size: 0.70rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .del-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 3px 6px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    .del-btn:hover {
+      background-color: rgba(220, 38, 38, 0.18);
+      color: var(--sun-color);
+    }
+
+    /* 下部中央：常設ページ切替バー (z-index: 30) */
+    .mode-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      z-index: 30;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px;
+      border-radius: 999px;
+      background-color: var(--panel-bg);
+      backdrop-filter: blur(var(--panel-blur));
+      -webkit-backdrop-filter: blur(var(--panel-blur));
+      border: 1px solid var(--panel-border);
+    }
+
+    .mode-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-primary);
+      text-shadow: var(--text-shadow);
+      padding: 7px 20px;
+      border-radius: 999px;
+      font-size: 0.86rem;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .mode-btn.active {
+      background-color: var(--card-bg);
+      border-color: var(--accent);
+      text-shadow: none;
+    }
+
+    .mode-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .mode-dot.schedule {
+      background: #ffffff;
+      border: 1.5px solid rgba(15, 23, 42, 0.45);
+    }
+
+    .mode-dot.study {
+      background: #0c111d;
+      border: 1.5px solid rgba(255, 255, 255, 0.80);
+    }
+
+    /* 学習ページ専用：左下「設定」ボタン (z-index: 30) */
+    .settings-toggle-btn {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      z-index: 30;
+      display: none;
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background-color: rgba(12, 17, 29, 0.82);
+      color: #f8fafc;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 0.84rem;
+      font-weight: 800;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.40);
+    }
+
+    body[data-page="study"] .settings-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    body.peek-mode .settings-toggle-btn {
+      display: none !important;
+    }
+
+    .settings-toggle-btn:hover {
+      border-color: var(--accent);
+      background-color: rgba(24, 34, 54, 0.94);
+    }
+
+    /* 学習ページ専用：設定パネル (z-index: 40) - パネル不透明度0%でも必ず読める専用バックドロップ */
+    .settings-panel {
+      position: fixed;
+      left: 16px;
+      bottom: 62px;
+      z-index: 40;
+      width: min(304px, calc(100vw - 32px));
+      max-height: calc(100vh - 84px);
+      overflow-y: auto;
+      padding: 14px;
+      border-radius: 16px;
+      background-color: rgba(12, 17, 29, 0.90);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.20);
+      color: #f8fafc;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56);
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    body[data-page="schedule"] .settings-panel,
+    body.peek-mode .settings-panel {
+      display: none !important;
+    }
+
+    .settings-full-btn {
+      appearance: none;
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background-color: rgba(255, 255, 255, 0.12);
+      color: #f8fafc;
+      font-size: 0.86rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .settings-full-btn:hover {
+      border-color: var(--accent);
+      background-color: rgba(226, 73, 48, 0.24);
+    }
+
+    .setting-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.80rem;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+
+    .setting-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .setting-val {
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+    }
+
+    .setting-range {
+      width: 100%;
+      accent-color: #e24930;
+      cursor: pointer;
+      margin: 2px 0;
+    }
+
+    .range-ends {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.68rem;
+      font-weight: 600;
+      color: #94a3b8;
+    }
+
+    .seg-group {
+      display: grid;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 10px;
+      background-color: rgba(255, 255, 255, 0.10);
+    }
+
+    .seg-group.cols-3 {
+      grid-template-columns: repeat(3, 1fr);
+    }
+
+    .seg-group.cols-2 {
+      grid-template-columns: repeat(2, 1fr);
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: #cbd5e1;
+      padding: 6px 4px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+
+    .seg-btn.active {
+      background-color: #e24930;
+      color: #ffffff;
+    }
+
+    .setting-check-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.80rem;
+      font-weight: 700;
+      color: #e2e8f0;
+      cursor: pointer;
+      user-select: none;
+      padding-top: 2px;
+    }
+
+    .setting-check-row input[type="checkbox"] {
+      width: 17px;
+      height: 17px;
+      accent-color: #e24930;
+      cursor: pointer;
+    }
+
+    .shortcut-hint {
+      font-size: 0.68rem;
+      line-height: 1.45;
+      color: #94a3b8;
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
+      padding-top: 8px;
+    }
+
+    /* スマホ用ドロワー背景・本体 (z-index: 50) */
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 45;
+      background: rgba(0, 0, 0, 0.42);
+    }
+
+    /* 目標 / 実績モーダル (z-index: 60) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background-color: rgba(0, 0, 0, 0.62);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal-dialog {
+      width: min(460px, 100%);
+      max-height: calc(100vh - 36px);
+      overflow-y: auto;
+      padding: 20px;
+      border-radius: 18px;
+      background-color: rgba(12, 17, 29, 0.94);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+      text-shadow: none;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 22px 56px rgba(0, 0, 0, 0.60);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+      padding-bottom: 10px;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 1.12rem;
+      font-weight: 800;
+    }
+
+    .modal-close {
+      appearance: none;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+
+    .modal-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: #e2e8f0;
+    }
+
+    .modal-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background-color: #1e293b;
+      color: #f8fafc;
+      font-size: 0.94rem;
+      font-family: inherit;
+      outline: none;
+    }
+
+    .modal-input:focus {
+      border-color: #e24930;
+    }
+
+    .calc-box {
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: linear-gradient(135deg, rgba(226, 73, 48, 0.22), rgba(56, 189, 248, 0.18));
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .calc-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #cbd5e1;
+    }
+
+    .calc-big {
+      font-size: 2.1rem;
+      font-weight: 900;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+    }
+
+    .calc-unit {
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: #e2e8f0;
+      margin-left: 4px;
+    }
+
+    .calc-sub {
+      font-size: 0.76rem;
+      color: #cbd5e1;
+      line-height: 1.4;
+    }
+
+    .calc-warn {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: #fca5a5;
+    }
+
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn-secondary {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-danger-ghost {
+      appearance: none;
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+      margin-right: auto;
+    }
+
+    .modal-log-list {
+      max-height: 210px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .modal-log-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background-color: rgba(255, 255, 255, 0.06);
+      font-size: 0.82rem;
+    }
+
+    .modal-log-pages {
+      font-weight: 800;
+      color: #7dd3fc;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 900px) {
+      #app {
+        padding: 8px 8px 72px 8px;
+        gap: 8px;
+      }
+
+      .app-header {
+        padding: 8px 10px;
+        gap: 6px;
+      }
+
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+
+      .calendar-panel { padding: 6px; }
+      .day-card { padding: 3px; }
+      .day-num { font-size: 0.78rem; min-width: 20px; height: 20px; }
+      .holiday-name { display: none; }
+      .event-pill { font-size: 0.58rem; padding: 0 3px; }
+      .clock-date { display: none; }
+
+      .side-panel {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 50;
+        max-height: 78vh;
+        border-radius: 18px 18px 0 0;
+        background-color: var(--drawer-bg);
+        border: 1px solid var(--drawer-border);
+        transform: translateY(105%);
+        transition: transform 0.24s ease;
+        text-shadow: none;
+      }
+
+      .side-panel.is-open { transform: translateY(0); }
+      .drawer-backdrop.is-open { display: block; }
+      .drawer-close { display: inline-flex; }
+      /* ドロワー表示中は下部バーより手前にする */
+      body:has(.side-panel.is-open) #app { z-index: 50; }
+    }
+
+    @media (max-width: 480px) {
+      .peek-label { display: none; }
+      .month-title { min-width: auto; font-size: 1.04rem; }
+      .mode-bar { left: auto; right: 12px; transform: none; }
+    }
+  </style>
+</head>
+<body data-page="schedule">
+  <!-- 背景Canvas (z-index: 0) ＆ 背景ディマー層 (z-index: 1) -->
+  <canvas id="bgCanvas" aria-hidden="true"></canvas>
+  <div id="bgDimmer" aria-hidden="true"></div>
+
+  <!-- アプリ本体 (z-index: 10) -->
+  <div id="app">
+    <header class="app-header panel-surface">
+      <div class="header-left">
+        <div class="nav-group">
+          <button type="button" id="prevMonthBtn" class="icon-btn" title="前月 (←)" aria-label="前月">&lsaquo;</button>
+          <h1 class="month-title" id="monthTitle">----年 -月</h1>
+          <button type="button" id="nextMonthBtn" class="icon-btn" title="翌月 (→)" aria-label="翌月">&rsaquo;</button>
+        </div>
+        <button type="button" id="todayBtn" class="pill-btn" title="今日へ移動 (T)">今日</button>
+      </div>
+
+      <div class="header-right">
+        <!-- 学習ページのみ時計のすぐ左側に表示する「目標」「実績」 -->
+        <div class="study-actions" id="studyActions">
+          <button type="button" id="openGoalBtn" class="pill-btn study-btn goal-btn" title="学習目標を設定">
+            <span class="goal-dot" id="goalDot"></span>
+            <span>目標</span>
+          </button>
+          <button type="button" id="openActualBtn" class="pill-btn study-btn actual-btn" title="学習実績を記録">
+            <span>実績</span>
+          </button>
+        </div>
+
+        <div class="digital-clock">
+          <div class="clock-date" id="clockDate">----年--月--日（-）</div>
+          <div class="clock-time" id="clockTime">--:--:--</div>
+        </div>
+
+        <button type="button" id="peekBtn" class="pill-btn" title="背景を見る (H)" aria-label="背景を見る">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+          <span class="peek-label">背景を見る</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="calendar-panel panel-surface" aria-label="月間カレンダー">
+        <div class="weekdays-row" id="weekdaysRow"></div>
+        <div class="days-grid" id="daysGrid"></div>
+      </section>
+
+      <aside class="side-panel panel-surface" id="sidePanel" aria-label="選択日の詳細">
+        <div class="panel-head">
+          <div>
+            <h2 class="selected-title" id="selectedTitle">選択日</h2>
+            <div id="selectedHolidayWrap"></div>
+          </div>
+          <button type="button" id="drawerCloseBtn" class="icon-btn drawer-close" aria-label="閉じる">✕</button>
+        </div>
+
+        <!-- 学習ページのみ表示する進捗サマリー -->
+        <div id="studySummaryWrap" hidden></div>
+
+        <!-- 予定ページ用フォーム -->
+        <form class="side-form" id="eventForm">
+          <input type="text" id="eventTitleInput" class="form-input" placeholder="予定を追加…" maxlength="60" required>
+          <div class="form-row">
+            <input type="time" id="eventTimeInput" class="form-input time-input" aria-label="時刻（任意）">
+            <div class="color-picker" id="colorPicker" role="radiogroup" aria-label="カラータグ">
+              <button type="button" class="color-swatch active" data-color="#e24930" style="background:#e24930" title="朱オレンジ" aria-label="朱オレンジ"></button>
+              <button type="button" class="color-swatch" data-color="#2844ad" style="background:#2844ad" title="コバルト" aria-label="コバルト"></button>
+              <button type="button" class="color-swatch" data-color="#16a34a" style="background:#16a34a" title="エメラルド" aria-label="エメラルド"></button>
+              <button type="button" class="color-swatch" data-color="#334155" style="background:#334155" title="スレート" aria-label="スレート"></button>
+            </div>
+          </div>
+          <input type="text" id="eventMemoInput" class="form-input" placeholder="メモ（任意）" maxlength="100">
+          <button type="submit" class="submit-btn">予定を追加</button>
+        </form>
+
+        <!-- 学習ページ用クイック記録フォーム -->
+        <form class="side-form" id="quickLogForm" hidden>
+          <div class="form-row">
+            <input type="number" id="quickPagesInput" class="form-input" style="width:110px;" min="1" step="1" inputmode="numeric" placeholder="ページ数" required>
+            <input type="text" id="quickMemoInput" class="form-input" placeholder="メモ（任意）" maxlength="60">
+          </div>
+          <button type="submit" class="submit-btn">この日に記録を追加</button>
+        </form>
+
+        <div class="panel-scroll" id="panelListWrap"></div>
+      </aside>
+    </main>
+
+    <!-- モバイルドロワー背景：入力パネルより下に重ねるため #app 内に置く -->
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  </div>
+
+  <!-- 背景鑑賞モード復帰ボタン (z-index: 30) -->
+  <button type="button" id="peekExitBtn" class="peek-exit-btn" title="カレンダーを表示 (H)">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+    </svg>
+    <span>カレンダーを表示</span>
+  </button>
+
+  <!-- 下部中央：常設ページ切替バー (z-index: 30) -->
+  <nav class="mode-bar" id="modeBar" aria-label="ページ切替">
+    <button type="button" class="mode-btn active" data-page="schedule" title="予定ページ (1)">
+      <span class="mode-dot schedule"></span>
+      <span>予定</span>
+    </button>
+    <button type="button" class="mode-btn" data-page="study" title="学習ページ (2)">
+      <span class="mode-dot study"></span>
+      <span>学習</span>
+    </button>
+  </nav>
+
+  <!-- 学習ページ専用：左下「設定」ボタン (z-index: 30) -->
+  <button type="button" class="settings-toggle-btn" id="studySettingsToggleBtn" aria-expanded="false">設定</button>
+
+  <!-- 学習ページ専用：9項目設定パネル (z-index: 40) -->
+  <div class="settings-panel" id="studySettingsPanel" hidden>
+    <!-- 1. 一時停止 / 再生 -->
+    <button type="button" class="settings-full-btn" id="studyPlayBtn">一時停止</button>
+
+    <!-- 2. アニメーション速度 -->
+    <label class="setting-field">
+      <div class="setting-head">
+        <span>アニメーション速度</span>
+        <span class="setting-val" id="studySpeedVal">0.5x</span>
+      </div>
+      <input type="range" class="setting-range" id="studySpeedSlider" min="0.2" max="2.0" step="0.1" value="0.5">
+    </label>
+
+    <!-- 3. 透過プリセット -->
+    <div class="setting-field">
+      <span>透過プリセット</span>
+      <div class="seg-group cols-3" id="studyPresetSeg">
+        <button type="button" class="seg-btn" data-preset="clear">クリア</button>
+        <button type="button" class="seg-btn" data-preset="balance">バランス</button>
+        <button type="button" class="seg-btn" data-preset="frost">フロスト</button>
+      </div>
+    </div>
+
+    <!-- 4. カードの透明度 -->
+    <label class="setting-field">
+      <div class="setting-head">
+        <span>カードの透明度</span>
+        <span class="setting-val" id="studyCardTransVal">50%</span>
+      </div>
+      <input type="range" class="setting-range" id="studyCardTransSlider" min="0" max="100" step="1" value="50">
+      <div class="range-ends">
+        <span>不透明</span>
+        <span>完全透明</span>
+      </div>
+    </label>
+
+    <!-- 5. パネル不透明度 -->
+    <label class="setting-field">
+      <div class="setting-head">
+        <span>パネル不透明度</span>
+        <span class="setting-val" id="studyPanelOpacityVal">0%</span>
+      </div>
+      <input type="range" class="setting-range" id="studyPanelOpacitySlider" min="0" max="100" step="1" value="0">
+    </label>
+
+    <!-- 6. ガラスぼかし -->
+    <label class="setting-field">
+      <div class="setting-head">
+        <span>ガラスぼかし</span>
+        <span class="setting-val" id="studyBlurVal">0px</span>
+      </div>
+      <input type="range" class="setting-range" id="studyBlurSlider" min="0" max="24" step="1" value="0">
+    </label>
+
+    <!-- 7. 背景ディマー -->
+    <label class="setting-field">
+      <div class="setting-head">
+        <span>背景ディマー</span>
+        <span class="setting-val" id="studyDimmerVal">0%</span>
+      </div>
+      <input type="range" class="setting-range" id="studyDimmerSlider" min="0" max="70" step="1" value="0">
+    </label>
+
+    <!-- 8. 週の始まり -->
+    <div class="setting-field">
+      <span>週の始まり</span>
+      <div class="seg-group cols-2" id="studyWeekStartSeg">
+        <button type="button" class="seg-btn active" data-week-start="0">日曜</button>
+        <button type="button" class="seg-btn" data-week-start="1">月曜</button>
+      </div>
+    </div>
+
+    <!-- 9. LEDドット格子 -->
+    <label class="setting-check-row">
+      <span>LEDドット格子</span>
+      <input type="checkbox" id="studyLedToggle">
+    </label>
+
+    <div class="shortcut-hint">
+      1 / 2：予定・学習　Space / P：再生・停止　H：背景を見る　← / →：月移動　T：今日　Esc：閉じる
+    </div>
+  </div>
+
+
+  <!-- 「目標」モーダル (z-index: 60) -->
+  <div class="modal-backdrop" id="goalModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
+      <div class="modal-head">
+        <h2 class="modal-title" id="goalModalTitle">学習目標の設定</h2>
+        <button type="button" class="modal-close" data-close-modal="goalModal" aria-label="閉じる">✕</button>
+      </div>
+
+      <form id="goalForm" style="display:flex;flex-direction:column;gap:12px;">
+        <label class="modal-field">
+          <span>参考書名（任意）</span>
+          <input type="text" id="goalBookInput" class="modal-input" maxlength="80" placeholder="例：英単語ターゲット1900">
+        </label>
+
+        <label class="modal-field">
+          <span>読み終わりたい参考書の総ページ数</span>
+          <input type="number" id="goalPagesInput" class="modal-input" min="1" step="1" inputmode="numeric" placeholder="例：300" required>
+        </label>
+
+        <label class="modal-field">
+          <span>目標日</span>
+          <input type="date" id="goalDateInput" class="modal-input" required>
+        </label>
+
+        <div class="calc-box" id="goalCalcBox">
+          <div class="calc-sub">総ページ数と目標日を入力すると1日あたりの目標ページ数が計算されます</div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="resetGoalBtn" class="btn-danger-ghost" hidden>クリア</button>
+          <button type="button" class="btn-secondary" data-close-modal="goalModal">閉じる</button>
+          <button type="submit" class="submit-btn">目標を保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 「実績」モーダル (z-index: 60) -->
+  <div class="modal-backdrop" id="actualModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="actualModalTitle">
+      <div class="modal-head">
+        <h2 class="modal-title" id="actualModalTitle">学習実績の記録</h2>
+        <button type="button" class="modal-close" data-close-modal="actualModal" aria-label="閉じる">✕</button>
+      </div>
+
+      <div id="actualProgressWrap"></div>
+
+      <form id="actualForm" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="form-row" style="gap:10px;">
+          <label class="modal-field" style="flex:1;">
+            <span>日付</span>
+            <input type="date" id="actualDateInput" class="modal-input" required>
+          </label>
+          <label class="modal-field" style="width:130px;">
+            <span>ページ数</span>
+            <input type="number" id="actualPagesInput" class="modal-input" min="1" step="1" inputmode="numeric" placeholder="例：15" required>
+          </label>
+        </div>
+
+        <label class="modal-field">
+          <span>メモ（任意）</span>
+          <input type="text" id="actualMemoInput" class="modal-input" maxlength="60" placeholder="章や単元のメモなど">
+        </label>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" data-close-modal="actualModal">閉じる</button>
+          <button type="submit" class="submit-btn">記録する</button>
+        </div>
+      </form>
+
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <div class="section-label" style="color:#cbd5e1;">記録履歴（新しい順）</div>
+        <div class="modal-log-list" id="actualLogList"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    'use strict';
+
+    (function () {
+      /* =====================================================================
+         1. 安全ストレージ（try / catch ＋ メモリフォールバック）
+      ===================================================================== */
+      var STORAGE_KEYS = {
+        activePage: 'active_page_v1',
+        scheduleEvents: 'calendar_events_v1',
+        studySettings: 'study_settings_v2',
+        studyGoal: 'study_goal_v1',
+        studyLogs: 'study_logs_v1'
+      };
+
+      var memoryStore = new Map();
+
+      var safeStorage = {
+        get: function (key, fallback) {
+          try {
+            var raw = window.localStorage.getItem(key);
+            if (raw !== null && raw !== undefined) {
+              var parsed = JSON.parse(raw);
+              return (parsed !== null && parsed !== undefined) ? parsed : fallback;
+            }
+          } catch (err) {
+            // サンドボックス等ではメモリフォールバックへ
+          }
+          return memoryStore.has(key) ? memoryStore.get(key) : fallback;
+        },
+        set: function (key, value) {
+          memoryStore.set(key, value);
+          try {
+            window.localStorage.setItem(key, JSON.stringify(value));
+          } catch (err) {
+            // 書き込み不可でも継続動作
+          }
+        }
+      };
+
+      /* =====================================================================
+         2. ローカルタイム基準の日付ヘルパー（UTCずれ防止）
+      ===================================================================== */
+      function formatYMD(dt) {
+        return dt.getFullYear() + '-' +
+          String(dt.getMonth() + 1).padStart(2, '0') + '-' +
+          String(dt.getDate()).padStart(2, '0');
+      }
+
+      function parseYMD(str) {
+        if (typeof str !== 'string') return null;
+        var parts = str.split('-');
+        if (parts.length !== 3) return null;
+        var y = parseInt(parts[0], 10);
+        var m = parseInt(parts[1], 10);
+        var d = parseInt(parts[2], 10);
+        if (!isFinite(y) || !isFinite(m) || !isFinite(d)) return null;
+        var dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+        return dt;
+      }
+
+      function getTodayLocal() {
+        var now = new Date();
+        return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      }
+
+      function clampNum(val, min, max, fallback) {
+        var n = Number(val);
+        if (!isFinite(n)) return fallback;
+        return Math.min(max, Math.max(min, n));
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      /* =====================================================================
+         3. 予定ページ固定定数 ＆ 学習ページ専用設定デフォルト
+      ===================================================================== */
+      var SCHEDULE_FIXED = {
+        playing: true,
+        speed: 0.5,
+        cardTransparency: 10, // alpha 0.90
+        panelOpacity: 25,     // alpha 0.25
+        blurPx: 0,
+        dimmerPct: 0,
+        weekStart: 0,         // 日曜固定
+        ledGrid: false
+      };
+
+      /* 添付スクリーンショットの値を厳密に再現した学習ページ初期設定 */
+      var STUDY_DEFAULTS = {
+        playing: true,
+        speed: 0.5,
+        preset: null,
+        cardTransparency: 50, // alpha 0.50
+        panelOpacity: 0,      // alpha 0.00
+        blurPx: 0,
+        dimmerPct: 0,
+        weekStart: 0,         // 日曜
+        ledGrid: false
+      };
+
+      var STUDY_PRESETS = {
+        clear:   { cardTransparency: 85, panelOpacity: 10, blurPx: 2,  dimmerPct: 0  },
+        balance: { cardTransparency: 55, panelOpacity: 32, blurPx: 8,  dimmerPct: 10 },
+        frost:   { cardTransparency: 25, panelOpacity: 65, blurPx: 16, dimmerPct: 20 }
+      };
+
+      function loadStudySettings() {
+        var saved = safeStorage.get(STORAGE_KEYS.studySettings, null);
+        if (!saved || typeof saved !== 'object') return Object.assign({}, STUDY_DEFAULTS);
+        var preset = (saved.preset === 'clear' || saved.preset === 'balance' || saved.preset === 'frost')
+          ? saved.preset
+          : null;
+        return {
+          playing: typeof saved.playing === 'boolean' ? saved.playing : STUDY_DEFAULTS.playing,
+          speed: Math.round(clampNum(saved.speed, 0.2, 2.0, STUDY_DEFAULTS.speed) * 10) / 10,
+          preset: preset,
+          cardTransparency: Math.round(clampNum(saved.cardTransparency, 0, 100, STUDY_DEFAULTS.cardTransparency)),
+          panelOpacity: Math.round(clampNum(saved.panelOpacity, 0, 100, STUDY_DEFAULTS.panelOpacity)),
+          blurPx: Math.round(clampNum(saved.blurPx, 0, 24, STUDY_DEFAULTS.blurPx)),
+          dimmerPct: Math.round(clampNum(saved.dimmerPct, 0, 70, STUDY_DEFAULTS.dimmerPct)),
+          weekStart: saved.weekStart === 1 ? 1 : 0,
+          ledGrid: Boolean(saved.ledGrid)
+        };
+      }
+
+      /* 状態変数 */
+      var savedPage = safeStorage.get(STORAGE_KEYS.activePage, 'schedule');
+      var initialPage = (savedPage === 'study') ? 'study' : 'schedule';
+
+      var scheduleEvents = safeStorage.get(STORAGE_KEYS.scheduleEvents, {});
+      if (!scheduleEvents || typeof scheduleEvents !== 'object' || Array.isArray(scheduleEvents)) {
+        scheduleEvents = {};
+      }
+
+      var studySettings = loadStudySettings();
+
+      var studyGoal = safeStorage.get(STORAGE_KEYS.studyGoal, null);
+      if (!studyGoal || typeof studyGoal !== 'object' || !studyGoal.totalPages || !studyGoal.targetDate) {
+        studyGoal = null;
+      }
+
+      var studyLogs = safeStorage.get(STORAGE_KEYS.studyLogs, []);
+      if (!Array.isArray(studyLogs)) studyLogs = [];
+
+      var todayInit = getTodayLocal();
+      var uiState = {
+        page: initialPage,
+        viewYear: todayInit.getFullYear(),
+        viewMonth: todayInit.getMonth(),
+        selectedKey: formatYMD(todayInit),
+        selectedColor: '#e24930',
+        peekMode: false
+      };
+
+      var WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+
+      /* DOM参照 */
+      var canvas, ctx;
+      var studySettingsPanel, studySettingsToggleBtn;
+      var goalModal, actualModal, sidePanel, drawerBackdrop;
+
+      /* =====================================================================
+         4. 動的背景Canvas（太めの塗りつぶしカラーバーのみ）
+      ===================================================================== */
+      var bgSize = { vw: 1024, vh: 768 };
+      var bars = [];
+      var BAR_COUNT = 60;
+      var ledPattern = null;
+
+      var PALETTE_SCHEDULE = [
+        '#e24930', '#ef6138', '#d43a27', '#f58246',
+        '#2844ad', '#3b5cd4', '#1d307b', '#5072e0',
+        '#1e2436', '#323a4f', '#272f44', '#dce3ec'
+      ];
+
+      var PALETTE_STUDY = [
+        '#e24930', '#ef6138', '#d43a27', '#f58246',
+        '#2844ad', '#3b5cd4', '#1d307b', '#5072e0',
+        '#1e2436', '#323a4f', '#272f44', '#dce3ec'
+      ];
+
+      function createLedPattern() {
+        if (!ctx) return;
+        var lg = document.createElement('canvas');
+        lg.width = 4;
+        lg.height = 4;
+        var lgc = lg.getContext('2d');
+        lgc.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        lgc.fillRect(0, 0, 4, 1);
+        lgc.fillRect(0, 0, 1, 4);
+        lgc.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        lgc.fillRect(1, 1, 2, 2);
+        ledPattern = ctx.createPattern(lg, 'repeat');
+      }
+
+      function initBars() {
+        bars.length = 0;
+        for (var i = 0; i < BAR_COUNT; i++) {
+          bars.push({
+            scheduleColor: PALETTE_SCHEDULE[i % PALETTE_SCHEDULE.length],
+            studyColor: PALETTE_STUDY[i % PALETTE_STUDY.length],
+            x: Math.random() * 1.4 - 0.2,
+            y: Math.random() * 1.4 - 0.2,
+            angle: (Math.random() < 0.5 ? 1 : -1) * (0.18 + Math.random() * 1.05),
+            length: 0.24 + Math.random() * 0.44,
+            thickness: 0.016 + Math.random() * 0.036,
+            speed: (Math.random() < 0.5 ? -1 : 1) * (0.025 + Math.random() * 0.055),
+            driftY: (Math.random() - 0.5) * 0.014,
+            spin: (Math.random() - 0.5) * 0.020,
+            alpha: 0.78 + Math.random() * 0.20
+          });
+        }
+      }
+
+      function resizeCanvas() {
+        if (!canvas || !ctx) return;
+        var vw = Math.max(1, window.innerWidth || 1024);
+        var vh = Math.max(1, window.innerHeight || 768);
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        bgSize.vw = vw;
+        bgSize.vh = vh;
+        canvas.width = Math.max(1, Math.floor(vw * dpr));
+        canvas.height = Math.max(1, Math.floor(vh * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function updateBg(dt) {
+        var isStudy = uiState.page === 'study';
+        var isPlaying = isStudy ? studySettings.playing : SCHEDULE_FIXED.playing;
+        if (!isPlaying) return;
+
+        var speed = isStudy ? studySettings.speed : SCHEDULE_FIXED.speed;
+        var sDt = dt * speed;
+        for (var i = 0; i < bars.length; i++) {
+          var b = bars[i];
+          b.x += Math.cos(b.angle) * b.speed * sDt;
+          b.y += (Math.sin(b.angle) * b.speed + b.driftY) * sDt;
+          b.angle += b.spin * sDt;
+
+          if (b.x > 1.38) b.x = -0.38;
+          else if (b.x < -0.38) b.x = 1.38;
+          if (b.y > 1.38) b.y = -0.38;
+          else if (b.y < -0.38) b.y = 1.38;
+        }
+      }
+
+      function renderBg() {
+        if (!ctx) return;
+        var vw = bgSize.vw;
+        var vh = bgSize.vh;
+        var diag = Math.hypot(vw, vh);
+        var isStudy = uiState.page === 'study';
+
+        var grad = ctx.createLinearGradient(0, 0, vw, vh);
+        if (isStudy) {
+          grad.addColorStop(0.0, '#0c111d');
+          grad.addColorStop(0.5, '#070a12');
+          grad.addColorStop(1.0, '#11192c');
+        } else {
+          grad.addColorStop(0.0, '#fbfcfe');
+          grad.addColorStop(0.5, '#f1f4f8');
+          grad.addColorStop(1.0, '#e6ebf2');
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, vw, vh);
+
+        for (var i = 0; i < bars.length; i++) {
+          var b = bars[i];
+          var px = b.x * vw;
+          var py = b.y * vh;
+          var len = b.length * diag * 0.78;
+          var thick = Math.max(10, b.thickness * Math.min(vw, vh));
+
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(b.angle);
+          ctx.globalAlpha = isStudy ? b.alpha * 0.90 : b.alpha;
+          ctx.fillStyle = isStudy ? b.studyColor : b.scheduleColor;
+          ctx.fillRect(-len * 0.5, -thick * 0.5, len, thick);
+          ctx.restore();
+        }
+
+        if (isStudy && studySettings.ledGrid && ledPattern) {
+          ctx.save();
+          ctx.fillStyle = ledPattern;
+          ctx.fillRect(0, 0, vw, vh);
+          ctx.restore();
+        }
+      }
+
+      /* =====================================================================
+         5. 外観パラメータ適用
+      ===================================================================== */
+      function applyActiveVisuals() {
+        var root = document.documentElement;
+        if (uiState.page === 'schedule') {
+          var sCardAlpha = (1 - SCHEDULE_FIXED.cardTransparency / 100).toFixed(3);
+          var sPanelAlpha = (SCHEDULE_FIXED.panelOpacity / 100).toFixed(3);
+          root.style.setProperty('--panel-bg', 'rgba(255, 255, 255, ' + sPanelAlpha + ')');
+          root.style.setProperty('--panel-border', 'rgba(15, 23, 42, 0.14)');
+          root.style.setProperty('--panel-blur', SCHEDULE_FIXED.blurPx + 'px');
+          root.style.setProperty('--card-bg', 'rgba(255, 255, 255, ' + sCardAlpha + ')');
+          root.style.setProperty('--card-border', 'rgba(15, 23, 42, 0.12)');
+          root.style.setProperty('--card-hover', 'rgba(255, 255, 255, 0.98)');
+          root.style.setProperty('--dimmer-alpha', '0');
+        } else {
+          var tCardAlpha = (1 - studySettings.cardTransparency / 100).toFixed(3);
+          var tPanelAlpha = (studySettings.panelOpacity / 100).toFixed(3);
+          root.style.setProperty('--panel-bg', 'rgba(12, 17, 29, ' + tPanelAlpha + ')');
+          root.style.setProperty('--panel-border', 'rgba(255, 255, 255, 0.18)');
+          root.style.setProperty('--panel-blur', studySettings.blurPx + 'px');
+          root.style.setProperty('--card-bg', 'rgba(12, 17, 29, ' + tCardAlpha + ')');
+          root.style.setProperty('--card-border', 'rgba(255, 255, 255, 0.16)');
+          root.style.setProperty('--card-hover', 'rgba(24, 35, 58, ' + Math.min(1, Number(tCardAlpha) + 0.18).toFixed(3) + ')');
+          root.style.setProperty('--dimmer-alpha', (studySettings.dimmerPct / 100).toFixed(3));
+        }
+      }
+
+      function closeStudySettingsPanel() {
+        studySettingsPanel.hidden = true;
+        studySettingsToggleBtn.setAttribute('aria-expanded', 'false');
+        studySettingsToggleBtn.textContent = '設定';
+      }
+
+      function syncStudySettingsUI() {
+        document.getElementById('studyPlayBtn').textContent = studySettings.playing ? '一時停止' : '再生';
+        document.getElementById('studySpeedSlider').value = String(studySettings.speed);
+        document.getElementById('studySpeedVal').textContent = studySettings.speed.toFixed(1) + 'x';
+        document.getElementById('studyCardTransSlider').value = String(studySettings.cardTransparency);
+        document.getElementById('studyCardTransVal').textContent = studySettings.cardTransparency + '%';
+        document.getElementById('studyPanelOpacitySlider').value = String(studySettings.panelOpacity);
+        document.getElementById('studyPanelOpacityVal').textContent = studySettings.panelOpacity + '%';
+        document.getElementById('studyBlurSlider').value = String(studySettings.blurPx);
+        document.getElementById('studyBlurVal').textContent = studySettings.blurPx + 'px';
+        document.getElementById('studyDimmerSlider').value = String(studySettings.dimmerPct);
+        document.getElementById('studyDimmerVal').textContent = studySettings.dimmerPct + '%';
+        document.getElementById('studyLedToggle').checked = Boolean(studySettings.ledGrid);
+
+        document.querySelectorAll('#studyPresetSeg .seg-btn').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-preset') === studySettings.preset);
+        });
+        document.querySelectorAll('#studyWeekStartSeg .seg-btn').forEach(function (btn) {
+          btn.classList.toggle('active', parseInt(btn.getAttribute('data-week-start'), 10) === studySettings.weekStart);
+        });
+      }
+
+      function saveStudySettings() {
+        safeStorage.set(STORAGE_KEYS.studySettings, studySettings);
+        applyActiveVisuals();
+      }
+
+      /* =====================================================================
+         6. 日本の国民の祝日計算
+      ===================================================================== */
+      var holidayCache = {};
+
+      function getNthWeekday(year, month, weekday, n) {
+        var firstDay = new Date(year, month - 1, 1).getDay();
+        return 1 + ((weekday - firstDay + 7) % 7) + (n - 1) * 7;
+      }
+
+      function getVernalEquinox(year) {
+        if (year <= 2099) return Math.floor(20.8431 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+        return Math.floor(21.8510 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+      }
+
+      function getAutumnalEquinox(year) {
+        if (year <= 2099) return Math.floor(23.2488 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+        return Math.floor(24.2488 + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+      }
+
+      function getHolidaysForYear(year) {
+        if (holidayCache[year]) return holidayCache[year];
+        var map = {};
+        function add(m, d, name) {
+          map[year + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')] = name;
+        }
+        add(1, 1, '元日');
+        add(2, 11, '建国記念の日');
+        if (year >= 2020) add(2, 23, '天皇誕生日');
+        add(4, 29, '昭和の日');
+        add(5, 3, '憲法記念日');
+        add(5, 4, 'みどりの日');
+        add(5, 5, 'こどもの日');
+        if (year >= 2016) add(8, 11, '山の日');
+        add(11, 3, '文化の日');
+        add(11, 23, '勤労感謝の日');
+        add(1, getNthWeekday(year, 1, 1, 2), '成人の日');
+        add(7, getNthWeekday(year, 7, 1, 3), '海の日');
+        add(9, getNthWeekday(year, 9, 1, 3), '敬老の日');
+        add(10, getNthWeekday(year, 10, 1, 2), 'スポーツの日');
+        add(3, getVernalEquinox(year), '春分の日');
+        add(9, getAutumnalEquinox(year), '秋分の日');
+
+        var keys = Object.keys(map).sort();
+        for (var i = 0; i < keys.length; i++) {
+          var dt = parseYMD(keys[i]);
+          if (dt && dt.getDay() === 0) {
+            var nd = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1);
+            for (var g = 0; g < 7; g++) {
+              var nk = formatYMD(nd);
+              if (!map[nk]) {
+                map[nk] = '振替休日';
+                break;
+              }
+              nd.setDate(nd.getDate() + 1);
+            }
+          }
+        }
+        for (var m = 1; m <= 12; m++) {
+          var dim = new Date(year, m, 0).getDate();
+          for (var d = 1; d <= dim; d++) {
+            var cur = new Date(year, m - 1, d);
+            var ck = formatYMD(cur);
+            if (map[ck] || cur.getDay() === 0) continue;
+            var prev = formatYMD(new Date(year, m - 1, d - 1));
+            var next = formatYMD(new Date(year, m - 1, d + 1));
+            if (map[prev] && map[next]) map[ck] = '国民の休日';
+          }
+        }
+        holidayCache[year] = map;
+        return map;
+      }
+
+      /* =====================================================================
+         7. 学習目標・実績計算
+      ===================================================================== */
+      function getTotalLoggedPages() {
+        var sum = 0;
+        for (var i = 0; i < studyLogs.length; i++) {
+          sum += Math.max(0, parseInt(studyLogs[i].pages, 10) || 0);
+        }
+        return sum;
+      }
+
+      function getLoggedPagesByDate(dateKey) {
+        var sum = 0;
+        for (var i = 0; i < studyLogs.length; i++) {
+          if (studyLogs[i].date === dateKey) {
+            sum += Math.max(0, parseInt(studyLogs[i].pages, 10) || 0);
+          }
+        }
+        return sum;
+      }
+
+      function computeGoalStats(totalPagesRaw, targetDateKey) {
+        var pages = parseInt(totalPagesRaw, 10);
+        if (!isFinite(pages) || pages <= 0 || !targetDateKey) return { status: 'incomplete' };
+        var targetDt = parseYMD(targetDateKey);
+        if (!targetDt) return { status: 'incomplete' };
+
+        var today = getTodayLocal();
+        var diffDays = Math.floor((targetDt.getTime() - today.getTime()) / 86400000);
+        if (diffDays < 0) return { status: 'past' };
+
+        var daysLeft = diffDays + 1;
+        var dailyTarget = Math.ceil(pages / daysLeft);
+        var logged = getTotalLoggedPages();
+        var remaining = Math.max(0, pages - logged);
+        var remainingPace = Math.ceil(remaining / daysLeft);
+
+        return {
+          status: 'ok',
+          totalPages: pages,
+          targetDate: targetDateKey,
+          daysLeft: daysLeft,
+          dailyTarget: dailyTarget,
+          logged: logged,
+          remaining: remaining,
+          remainingPace: remainingPace,
+          completed: logged >= pages
+        };
+      }
+
+      function getActiveGoalStats() {
+        if (!studyGoal) return null;
+        var res = computeGoalStats(studyGoal.totalPages, studyGoal.targetDate);
+        return res.status === 'ok' ? res : null;
+      }
+
+      /* =====================================================================
+         8. ページ切替・時計・カレンダー・サイドパネル描画
+      ===================================================================== */
+      function setPage(nextPage) {
+        uiState.page = nextPage === 'study' ? 'study' : 'schedule';
+        safeStorage.set(STORAGE_KEYS.activePage, uiState.page);
+        document.body.setAttribute('data-page', uiState.page);
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', uiState.page === 'study' ? '#070a12' : '#edf1f7');
+
+        if (uiState.page === 'schedule') {
+          closeStudySettingsPanel();
+        }
+
+        document.querySelectorAll('#modeBar .mode-btn').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-page') === uiState.page);
+        });
+
+        applyActiveVisuals();
+        renderBg();
+        renderCalendar();
+        renderSidePanel();
+      }
+
+      function updateClock() {
+        var d = new Date();
+        document.getElementById('clockDate').textContent =
+          d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日（' + WEEKDAYS[d.getDay()] + '）';
+        document.getElementById('clockTime').textContent =
+          String(d.getHours()).padStart(2, '0') + ':' +
+          String(d.getMinutes()).padStart(2, '0') + ':' +
+          String(d.getSeconds()).padStart(2, '0');
+      }
+
+      function renderCalendar() {
+        var year = uiState.viewYear;
+        var month = uiState.viewMonth;
+        var isStudy = uiState.page === 'study';
+        var weekStart = isStudy ? studySettings.weekStart : SCHEDULE_FIXED.weekStart;
+        var goalStats = getActiveGoalStats();
+
+        document.getElementById('monthTitle').textContent = year + '年 ' + (month + 1) + '月';
+
+        var weekdaysRow = document.getElementById('weekdaysRow');
+        weekdaysRow.innerHTML = '';
+        for (var i = 0; i < 7; i++) {
+          var dowIdx = (weekStart + i) % 7;
+          var wl = document.createElement('div');
+          wl.className = 'weekday-label' + (dowIdx === 0 ? ' sun' : dowIdx === 6 ? ' sat' : '');
+          wl.textContent = WEEKDAYS[dowIdx];
+          weekdaysRow.appendChild(wl);
+        }
+
+        var first = new Date(year, month, 1);
+        var offset = (first.getDay() - weekStart + 7) % 7;
+        var startDt = new Date(year, month, 1 - offset);
+        var todayKey = formatYMD(getTodayLocal());
+        var grid = document.getElementById('daysGrid');
+        grid.innerHTML = '';
+
+        for (var c = 0; c < 42; c++) {
+          var dt = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate() + c);
+          var key = formatYMD(dt);
+          var holiday = getHolidaysForYear(dt.getFullYear())[key] || '';
+          var dow = dt.getDay();
+
+          var card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'day-card';
+          card.setAttribute('data-date', key);
+          if (dt.getMonth() !== month) card.classList.add('is-other-month');
+          if (key === todayKey) card.classList.add('is-today');
+          if (key === uiState.selectedKey) card.classList.add('is-selected');
+          if (dow === 6) card.classList.add('is-sat');
+          if (dow === 0) card.classList.add('is-sun');
+          if (holiday) card.classList.add('is-holiday');
+
+          var top = document.createElement('div');
+          top.className = 'day-top';
+          var num = document.createElement('span');
+          num.className = 'day-num';
+          num.textContent = String(dt.getDate());
+          top.appendChild(num);
+
+          if (holiday) {
+            var hs = document.createElement('span');
+            hs.className = 'holiday-name';
+            hs.textContent = holiday;
+            top.appendChild(hs);
+          }
+          card.appendChild(top);
+
+          var body = document.createElement('div');
+          body.className = 'card-body';
+
+          if (isStudy) {
+            var pages = getLoggedPagesByDate(key);
+            if (pages > 0) {
+              var met = goalStats && pages >= goalStats.dailyTarget;
+              if (met) card.classList.add('is-goal-met');
+              var badge = document.createElement('div');
+              badge.className = 'study-badge' + (met ? ' met' : '');
+              badge.textContent = (met ? '✓ ' : '') + pages + 'p';
+              body.appendChild(badge);
+            }
+          } else {
+            var evList = Array.isArray(scheduleEvents[key]) ? scheduleEvents[key] : [];
+            for (var eIdx = 0; eIdx < Math.min(2, evList.length); eIdx++) {
+              var ev = evList[eIdx];
+              var pill = document.createElement('div');
+              pill.className = 'event-pill' + (ev.done ? ' is-done' : '');
+              var dot = document.createElement('span');
+              dot.className = 'dot';
+              dot.style.backgroundColor = ev.color || '#e24930';
+              pill.appendChild(dot);
+              var txt = document.createElement('span');
+              txt.textContent = (ev.time ? ev.time + ' ' : '') + ev.title;
+              pill.appendChild(txt);
+              body.appendChild(pill);
+            }
+            if (evList.length > 2) {
+              var more = document.createElement('div');
+              more.className = 'event-more';
+              more.textContent = '+' + (evList.length - 2);
+              body.appendChild(more);
+            }
+          }
+
+          card.appendChild(body);
+          grid.appendChild(card);
+        }
+      }
+
+      function renderSidePanel() {
+        var dt = parseYMD(uiState.selectedKey) || getTodayLocal();
+        var isStudy = uiState.page === 'study';
+        var holiday = getHolidaysForYear(dt.getFullYear())[uiState.selectedKey] || '';
+
+        document.getElementById('selectedTitle').textContent =
+          dt.getFullYear() + '年' + (dt.getMonth() + 1) + '月' + dt.getDate() + '日（' + WEEKDAYS[dt.getDay()] + '）';
+
+        document.getElementById('selectedHolidayWrap').innerHTML = holiday
+          ? '<span class="holiday-badge">' + escapeHtml(holiday) + '</span>'
+          : '';
+
+        var summaryWrap = document.getElementById('studySummaryWrap');
+        var eventForm = document.getElementById('eventForm');
+        var quickLogForm = document.getElementById('quickLogForm');
+        var listWrap = document.getElementById('panelListWrap');
+        listWrap.innerHTML = '';
+
+        document.getElementById('goalDot').classList.toggle('visible', Boolean(getActiveGoalStats()));
+
+        if (isStudy) {
+          summaryWrap.hidden = false;
+          eventForm.hidden = true;
+          quickLogForm.hidden = false;
+
+          var stats = getActiveGoalStats();
+          var dayPages = getLoggedPagesByDate(uiState.selectedKey);
+          var totalLogged = getTotalLoggedPages();
+          var bookTitle = studyGoal && studyGoal.bookName ? studyGoal.bookName : '';
+
+          if (stats) {
+            var pct = Math.min(100, Math.round((totalLogged / stats.totalPages) * 100));
+            summaryWrap.innerHTML =
+              '<div class="study-summary">' +
+                (bookTitle ? '<div class="summary-book">' + escapeHtml(bookTitle) + '</div>' : '') +
+                '<div class="summary-stats">' +
+                  '<div class="stat-box"><div class="stat-label">1日目標</div><div class="stat-val">' + stats.dailyTarget + 'p</div></div>' +
+                  '<div class="stat-box"><div class="stat-label">当日実績</div><div class="stat-val">' + dayPages + 'p</div></div>' +
+                  '<div class="stat-box"><div class="stat-label">累計</div><div class="stat-val">' + totalLogged + 'p</div></div>' +
+                '</div>' +
+                '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+                '<div style="display:flex;justify-content:space-between;font-size:0.70rem;">' +
+                  '<span>' + totalLogged + ' / ' + stats.totalPages + 'p (' + pct + '%)</span>' +
+                  '<span>' + (stats.completed ? '達成済み！' : '残り ' + stats.remaining + 'p') + '</span>' +
+                '</div>' +
+                '<div class="summary-actions">' +
+                  '<button type="button" class="mini-btn" id="quickGoalBtn">目標</button>' +
+                  '<button type="button" class="mini-btn" id="quickActualBtn">実績</button>' +
+                '</div>' +
+              '</div>';
+          } else {
+            summaryWrap.innerHTML =
+              '<div class="study-summary">' +
+                '<div style="font-size:0.78rem;">目標を設定すると1日あたりの目標ページ数が自動計算されます。</div>' +
+                '<div class="summary-actions">' +
+                  '<button type="button" class="mini-btn" id="quickGoalBtn">目標を設定</button>' +
+                  '<button type="button" class="mini-btn" id="quickActualBtn">実績一覧</button>' +
+                '</div>' +
+              '</div>';
+          }
+
+          var qg = document.getElementById('quickGoalBtn');
+          var qa = document.getElementById('quickActualBtn');
+          if (qg) qg.addEventListener('click', openGoalModal);
+          if (qa) qa.addEventListener('click', openActualModal);
+
+          var logLabel = document.createElement('div');
+          logLabel.className = 'section-label';
+          logLabel.textContent = 'この日の学習記録（' + dayPages + 'p）';
+          listWrap.appendChild(logLabel);
+
+          var dayLogs = studyLogs.filter(function (l) { return l.date === uiState.selectedKey; });
+          if (dayLogs.length === 0) {
+            var emptyLog = document.createElement('div');
+            emptyLog.className = 'empty-msg';
+            emptyLog.textContent = '記録はまだありません';
+            listWrap.appendChild(emptyLog);
+          } else {
+            dayLogs.forEach(function (entry) {
+              var row = document.createElement('div');
+              row.className = 'list-item';
+              var body = document.createElement('div');
+              body.className = 'list-body';
+              body.innerHTML =
+                '<div class="list-title" style="color:#7dd3fc;">+' + escapeHtml(entry.pages) + ' ページ</div>' +
+                (entry.memo ? '<div class="list-sub">' + escapeHtml(entry.memo) + '</div>' : '');
+              row.appendChild(body);
+              var del = document.createElement('button');
+              del.type = 'button';
+              del.className = 'del-btn';
+              del.textContent = '✕';
+              del.addEventListener('click', function () { deleteStudyLog(entry.id); });
+              row.appendChild(del);
+              listWrap.appendChild(row);
+            });
+          }
+        } else {
+          summaryWrap.hidden = true;
+          eventForm.hidden = false;
+          quickLogForm.hidden = true;
+
+          var evList = Array.isArray(scheduleEvents[uiState.selectedKey]) ? scheduleEvents[uiState.selectedKey] : [];
+          if (evList.length === 0) {
+            var em = document.createElement('div');
+            em.className = 'empty-msg';
+            em.textContent = '予定はありません';
+            listWrap.appendChild(em);
+          } else {
+            var sorted = evList.slice().sort(function (a, b) {
+              return (a.time || '99:99').localeCompare(b.time || '99:99');
+            });
+            sorted.forEach(function (ev) {
+              var row = document.createElement('div');
+              row.className = 'list-item' + (ev.done ? ' is-done' : '');
+
+              var cb = document.createElement('input');
+              cb.type = 'checkbox';
+              cb.checked = Boolean(ev.done);
+              cb.addEventListener('change', function () {
+                ev.done = cb.checked;
+                safeStorage.set(STORAGE_KEYS.scheduleEvents, scheduleEvents);
+                renderCalendar();
+                renderSidePanel();
+              });
+              row.appendChild(cb);
+
+              var dot = document.createElement('span');
+              dot.className = 'dot';
+              dot.style.backgroundColor = ev.color || '#e24930';
+              row.appendChild(dot);
+
+              var body = document.createElement('div');
+              body.className = 'list-body';
+              body.innerHTML =
+                '<div class="list-title">' + escapeHtml(ev.title) + '</div>' +
+                (ev.time ? '<div class="list-sub">' + escapeHtml(ev.time) + '</div>' : '') +
+                (ev.memo ? '<div class="list-sub">' + escapeHtml(ev.memo) + '</div>' : '');
+              row.appendChild(body);
+
+              var del = document.createElement('button');
+              del.type = 'button';
+              del.className = 'del-btn';
+              del.textContent = '✕';
+              del.addEventListener('click', function () {
+                scheduleEvents[uiState.selectedKey] = (scheduleEvents[uiState.selectedKey] || []).filter(function (x) { return x.id !== ev.id; });
+                if (scheduleEvents[uiState.selectedKey].length === 0) delete scheduleEvents[uiState.selectedKey];
+                safeStorage.set(STORAGE_KEYS.scheduleEvents, scheduleEvents);
+                renderCalendar();
+                renderSidePanel();
+              });
+              row.appendChild(del);
+              listWrap.appendChild(row);
+            });
+          }
+        }
+      }
+
+      function deleteStudyLog(id) {
+        studyLogs = studyLogs.filter(function (x) { return x.id !== id; });
+        safeStorage.set(STORAGE_KEYS.studyLogs, studyLogs);
+        renderCalendar();
+        renderSidePanel();
+        if (!actualModal.hidden) renderActualModalContent();
+      }
+
+      /* =====================================================================
+         9. モーダル制御
+      ===================================================================== */
+      function closeModal(el) {
+        if (el) el.hidden = true;
+      }
+
+      function isModalOpen() {
+        return !goalModal.hidden || !actualModal.hidden;
+      }
+
+      function updateGoalCalc() {
+        var box = document.getElementById('goalCalcBox');
+        var res = computeGoalStats(
+          document.getElementById('goalPagesInput').value,
+          document.getElementById('goalDateInput').value
+        );
+
+        if (res.status === 'past') {
+          box.innerHTML = '<div class="calc-warn">目標日を過ぎています。今日以降の日付を選択してください。</div>';
+          return;
+        }
+        if (res.status !== 'ok') {
+          box.innerHTML = '<div class="calc-sub">総ページ数と目標日を入力すると1日あたりの目標ページ数が計算されます</div>';
+          return;
+        }
+
+        if (res.completed) {
+          box.innerHTML =
+            '<div class="calc-label">目標達成おめでとうございます！</div>' +
+            '<div class="calc-big" style="color:#86efac;">達成済み</div>' +
+            '<div class="calc-sub">累計 ' + res.logged + ' / ' + res.totalPages + ' ページ</div>';
+          return;
+        }
+
+        var html =
+          '<div class="calc-label">1日あたりの目標ページ数</div>' +
+          '<div class="calc-big">' + res.dailyTarget + '<span class="calc-unit">ページ / 日</span></div>' +
+          '<div class="calc-sub">残り ' + res.daysLeft + ' 日間（今日を含む）</div>';
+
+        if (res.logged > 0) {
+          html += '<div class="calc-sub" style="color:#7dd3fc;margin-top:4px;">残り ' + res.remaining + ' ページ ／ 残りベース目安: ' + res.remainingPace + ' ページ/日</div>';
+        }
+        box.innerHTML = html;
+      }
+
+      function openGoalModal() {
+        document.getElementById('goalBookInput').value = (studyGoal && studyGoal.bookName) ? studyGoal.bookName : '';
+        document.getElementById('goalPagesInput').value = studyGoal ? String(studyGoal.totalPages) : '';
+        document.getElementById('goalDateInput').value = studyGoal ? studyGoal.targetDate : '';
+        document.getElementById('resetGoalBtn').hidden = !studyGoal;
+        updateGoalCalc();
+        goalModal.hidden = false;
+        window.setTimeout(function () { document.getElementById('goalPagesInput').focus(); }, 25);
+      }
+
+      function renderActualModalContent() {
+        var wrap = document.getElementById('actualProgressWrap');
+        var stats = getActiveGoalStats();
+        var totalLogged = getTotalLoggedPages();
+        var todayKey = formatYMD(getTodayLocal());
+        var todayLogged = getLoggedPagesByDate(todayKey);
+
+        if (stats) {
+          var pct = Math.min(100, Math.round((totalLogged / stats.totalPages) * 100));
+          var met = todayLogged >= stats.dailyTarget;
+          wrap.innerHTML =
+            '<div class="study-summary" style="background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.16);color:#f8fafc;text-shadow:none;">' +
+              '<div style="display:flex;justify-content:space-between;font-size:0.84rem;font-weight:800;">' +
+                '<span>累計 ' + totalLogged + ' / ' + stats.totalPages + ' ページ（' + pct + '%）</span>' +
+                '<span>' + (stats.completed ? '達成済み！' : '残り ' + stats.remaining + 'p') + '</span>' +
+              '</div>' +
+              '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+              '<div style="font-size:0.78rem;color:' + (met ? '#86efac' : '#cbd5e1') + ';">' +
+                '今日の目標 ' + stats.dailyTarget + 'p ／ 今日の記録 ' + todayLogged + 'p' + (met ? '（達成！）' : '') +
+              '</div>' +
+            '</div>';
+        } else {
+          wrap.innerHTML =
+            '<div class="study-summary" style="background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.16);color:#f8fafc;text-shadow:none;flex-direction:row;align-items:center;justify-content:space-between;">' +
+              '<span style="font-size:0.84rem;font-weight:800;">累計読了 ' + totalLogged + ' ページ</span>' +
+              '<button type="button" class="mini-btn" id="jumpGoalBtn">目標を設定</button>' +
+            '</div>';
+          var jg = document.getElementById('jumpGoalBtn');
+          if (jg) {
+            jg.addEventListener('click', function () {
+              closeModal(actualModal);
+              openGoalModal();
+            });
+          }
+        }
+
+        var logList = document.getElementById('actualLogList');
+        logList.innerHTML = '';
+        if (studyLogs.length === 0) {
+          logList.innerHTML = '<div class="empty-msg" style="color:#94a3b8;">記録履歴はありません</div>';
+          return;
+        }
+        var sorted = studyLogs.slice().sort(function (a, b) {
+          return (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
+        });
+        sorted.forEach(function (entry) {
+          var row = document.createElement('div');
+          row.className = 'modal-log-item';
+          row.innerHTML =
+            '<span style="color:#cbd5e1;font-variant-numeric:tabular-nums;">' + escapeHtml(entry.date) + '</span>' +
+            '<span class="modal-log-pages">+' + escapeHtml(entry.pages) + 'p</span>' +
+            '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e2e8f0;">' + escapeHtml(entry.memo || '') + '</span>';
+          var del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'del-btn';
+          del.style.color = '#cbd5e1';
+          del.textContent = '✕';
+          del.addEventListener('click', function () { deleteStudyLog(entry.id); });
+          row.appendChild(del);
+          logList.appendChild(row);
+        });
+      }
+
+      function openActualModal() {
+        document.getElementById('actualDateInput').value = uiState.selectedKey || formatYMD(getTodayLocal());
+        document.getElementById('actualPagesInput').value = '';
+        document.getElementById('actualMemoInput').value = '';
+        renderActualModalContent();
+        actualModal.hidden = false;
+        window.setTimeout(function () { document.getElementById('actualPagesInput').focus(); }, 25);
+      }
+
+      /* =====================================================================
+         10. 初期化 ＆ イベント登録
+      ===================================================================== */
+      function init() {
+        canvas = document.getElementById('bgCanvas');
+        ctx = canvas ? canvas.getContext('2d') : null;
+        studySettingsPanel = document.getElementById('studySettingsPanel');
+        studySettingsToggleBtn = document.getElementById('studySettingsToggleBtn');
+        goalModal = document.getElementById('goalModal');
+        actualModal = document.getElementById('actualModal');
+        sidePanel = document.getElementById('sidePanel');
+        drawerBackdrop = document.getElementById('drawerBackdrop');
+
+        /* 学習ページ専用設定パネル（9項目） */
+        studySettingsToggleBtn.addEventListener('click', function () {
+          if (uiState.page !== 'study') return;
+          var open = studySettingsPanel.hidden;
+          studySettingsPanel.hidden = !open;
+          studySettingsToggleBtn.setAttribute('aria-expanded', String(open));
+          studySettingsToggleBtn.textContent = open ? '閉じる' : '設定';
+        });
+
+        document.getElementById('studyPlayBtn').addEventListener('click', function () {
+          studySettings.playing = !studySettings.playing;
+          syncStudySettingsUI();
+          saveStudySettings();
+        });
+
+        document.getElementById('studySpeedSlider').addEventListener('input', function (e) {
+          studySettings.speed = Math.round(clampNum(e.target.value, 0.2, 2.0, 0.5) * 10) / 10;
+          document.getElementById('studySpeedVal').textContent = studySettings.speed.toFixed(1) + 'x';
+          saveStudySettings();
+        });
+
+        document.getElementById('studyPresetSeg').addEventListener('click', function (e) {
+          var btn = e.target.closest('.seg-btn');
+          if (!btn) return;
+          var key = btn.getAttribute('data-preset');
+          var p = STUDY_PRESETS[key];
+          if (!p) return;
+          studySettings.preset = key;
+          studySettings.cardTransparency = p.cardTransparency;
+          studySettings.panelOpacity = p.panelOpacity;
+          studySettings.blurPx = p.blurPx;
+          studySettings.dimmerPct = p.dimmerPct;
+          syncStudySettingsUI();
+          saveStudySettings();
+        });
+
+        function clearPreset() {
+          studySettings.preset = null;
+          document.querySelectorAll('#studyPresetSeg .seg-btn').forEach(function (b) {
+            b.classList.remove('active');
+          });
+          saveStudySettings();
+        }
+
+        document.getElementById('studyCardTransSlider').addEventListener('input', function (e) {
+          studySettings.cardTransparency = Math.round(clampNum(e.target.value, 0, 100, 50));
+          document.getElementById('studyCardTransVal').textContent = studySettings.cardTransparency + '%';
+          clearPreset();
+        });
+
+        document.getElementById('studyPanelOpacitySlider').addEventListener('input', function (e) {
+          studySettings.panelOpacity = Math.round(clampNum(e.target.value, 0, 100, 0));
+          document.getElementById('studyPanelOpacityVal').textContent = studySettings.panelOpacity + '%';
+          clearPreset();
+        });
+
+        document.getElementById('studyBlurSlider').addEventListener('input', function (e) {
+          studySettings.blurPx = Math.round(clampNum(e.target.value, 0, 24, 0));
+          document.getElementById('studyBlurVal').textContent = studySettings.blurPx + 'px';
+          clearPreset();
+        });
+
+        document.getElementById('studyDimmerSlider').addEventListener('input', function (e) {
+          studySettings.dimmerPct = Math.round(clampNum(e.target.value, 0, 70, 0));
+          document.getElementById('studyDimmerVal').textContent = studySettings.dimmerPct + '%';
+          clearPreset();
+        });
+
+        document.getElementById('studyWeekStartSeg').addEventListener('click', function (e) {
+          var btn = e.target.closest('.seg-btn');
+          if (!btn) return;
+          studySettings.weekStart = parseInt(btn.getAttribute('data-week-start'), 10) === 1 ? 1 : 0;
+          syncStudySettingsUI();
+          saveStudySettings();
+          renderCalendar();
+        });
+
+        document.getElementById('studyLedToggle').addEventListener('change', function (e) {
+          studySettings.ledGrid = Boolean(e.target.checked);
+          saveStudySettings();
+          renderBg();
+        });
+
+        /* 目標・実績モーダル */
+        document.getElementById('openGoalBtn').addEventListener('click', openGoalModal);
+        document.getElementById('openActualBtn').addEventListener('click', openActualModal);
+        document.getElementById('goalPagesInput').addEventListener('input', updateGoalCalc);
+        document.getElementById('goalDateInput').addEventListener('input', updateGoalCalc);
+
+        document.getElementById('goalForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var bookName = document.getElementById('goalBookInput').value.trim();
+          var res = computeGoalStats(
+            document.getElementById('goalPagesInput').value,
+            document.getElementById('goalDateInput').value
+          );
+          if (res.status !== 'ok') {
+            updateGoalCalc();
+            return;
+          }
+          studyGoal = { bookName: bookName, totalPages: res.totalPages, targetDate: res.targetDate };
+          safeStorage.set(STORAGE_KEYS.studyGoal, studyGoal);
+          renderCalendar();
+          renderSidePanel();
+          closeModal(goalModal);
+        });
+
+        document.getElementById('resetGoalBtn').addEventListener('click', function () {
+          studyGoal = null;
+          safeStorage.set(STORAGE_KEYS.studyGoal, null);
+          renderCalendar();
+          renderSidePanel();
+          closeModal(goalModal);
+        });
+
+        document.getElementById('actualForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var dateVal = document.getElementById('actualDateInput').value;
+          var pages = parseInt(document.getElementById('actualPagesInput').value, 10);
+          var memo = document.getElementById('actualMemoInput').value.trim();
+          if (!dateVal || !isFinite(pages) || pages <= 0) return;
+
+          studyLogs.push({
+            id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            date: dateVal,
+            pages: pages,
+            memo: memo,
+            createdAt: Date.now()
+          });
+          safeStorage.set(STORAGE_KEYS.studyLogs, studyLogs);
+          document.getElementById('actualPagesInput').value = '';
+          document.getElementById('actualMemoInput').value = '';
+          renderCalendar();
+          renderSidePanel();
+          renderActualModalContent();
+        });
+
+        document.getElementById('quickLogForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var pages = parseInt(document.getElementById('quickPagesInput').value, 10);
+          var memo = document.getElementById('quickMemoInput').value.trim();
+          if (!isFinite(pages) || pages <= 0) return;
+
+          studyLogs.push({
+            id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            date: uiState.selectedKey,
+            pages: pages,
+            memo: memo,
+            createdAt: Date.now()
+          });
+          safeStorage.set(STORAGE_KEYS.studyLogs, studyLogs);
+          document.getElementById('quickPagesInput').value = '';
+          document.getElementById('quickMemoInput').value = '';
+          renderCalendar();
+          renderSidePanel();
+        });
+
+        document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            closeModal(document.getElementById(btn.getAttribute('data-close-modal')));
+          });
+        });
+
+        [goalModal, actualModal].forEach(function (bd) {
+          bd.addEventListener('click', function (e) {
+            if (e.target === bd) closeModal(bd);
+          });
+        });
+
+        /* カレンダー・ドロワー・予定追加 */
+        document.getElementById('daysGrid').addEventListener('click', function (e) {
+          var card = e.target.closest('.day-card');
+          if (!card) return;
+          var key = card.getAttribute('data-date');
+          if (!key) return;
+          uiState.selectedKey = key;
+          var dt = parseYMD(key);
+          if (dt && (dt.getFullYear() !== uiState.viewYear || dt.getMonth() !== uiState.viewMonth)) {
+            uiState.viewYear = dt.getFullYear();
+            uiState.viewMonth = dt.getMonth();
+          }
+          renderCalendar();
+          renderSidePanel();
+          if (window.innerWidth <= 900) {
+            sidePanel.classList.add('is-open');
+            drawerBackdrop.classList.add('is-open');
+          }
+        });
+
+        function closeDrawer() {
+          sidePanel.classList.remove('is-open');
+          drawerBackdrop.classList.remove('is-open');
+        }
+        document.getElementById('drawerCloseBtn').addEventListener('click', closeDrawer);
+        drawerBackdrop.addEventListener('click', closeDrawer);
+
+        document.getElementById('prevMonthBtn').addEventListener('click', function () {
+          var d = new Date(uiState.viewYear, uiState.viewMonth - 1, 1);
+          uiState.viewYear = d.getFullYear();
+          uiState.viewMonth = d.getMonth();
+          renderCalendar();
+        });
+
+        document.getElementById('nextMonthBtn').addEventListener('click', function () {
+          var d = new Date(uiState.viewYear, uiState.viewMonth + 1, 1);
+          uiState.viewYear = d.getFullYear();
+          uiState.viewMonth = d.getMonth();
+          renderCalendar();
+        });
+
+        document.getElementById('todayBtn').addEventListener('click', function () {
+          var t = getTodayLocal();
+          uiState.viewYear = t.getFullYear();
+          uiState.viewMonth = t.getMonth();
+          uiState.selectedKey = formatYMD(t);
+          renderCalendar();
+          renderSidePanel();
+        });
+
+        function togglePeek(forceState) {
+          uiState.peekMode = typeof forceState === 'boolean' ? forceState : !uiState.peekMode;
+          document.body.classList.toggle('peek-mode', uiState.peekMode);
+          if (uiState.peekMode) {
+            closeDrawer();
+            closeStudySettingsPanel();
+          }
+        }
+        document.getElementById('peekBtn').addEventListener('click', function () { togglePeek(); });
+        document.getElementById('peekExitBtn').addEventListener('click', function () { togglePeek(false); });
+
+        document.getElementById('colorPicker').addEventListener('click', function (e) {
+          var sw = e.target.closest('.color-swatch');
+          if (!sw) return;
+          uiState.selectedColor = sw.getAttribute('data-color') || '#e24930';
+          document.querySelectorAll('#colorPicker .color-swatch').forEach(function (el) {
+            el.classList.toggle('active', el === sw);
+          });
+        });
+
+        document.getElementById('eventForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var title = document.getElementById('eventTitleInput').value.trim();
+          if (!title) return;
+          if (!Array.isArray(scheduleEvents[uiState.selectedKey])) scheduleEvents[uiState.selectedKey] = [];
+          scheduleEvents[uiState.selectedKey].push({
+            id: 'ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            title: title,
+            time: document.getElementById('eventTimeInput').value.trim(),
+            memo: document.getElementById('eventMemoInput').value.trim(),
+            color: uiState.selectedColor,
+            done: false
+          });
+          safeStorage.set(STORAGE_KEYS.scheduleEvents, scheduleEvents);
+          document.getElementById('eventTitleInput').value = '';
+          document.getElementById('eventTimeInput').value = '';
+          document.getElementById('eventMemoInput').value = '';
+          renderCalendar();
+          renderSidePanel();
+        });
+
+        document.getElementById('modeBar').addEventListener('click', function (e) {
+          var btn = e.target.closest('.mode-btn');
+          if (!btn) return;
+          setPage(btn.getAttribute('data-page'));
+        });
+
+        window.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape') {
+            if (!goalModal.hidden) { closeModal(goalModal); return; }
+            if (!actualModal.hidden) { closeModal(actualModal); return; }
+            if (!studySettingsPanel.hidden) { closeStudySettingsPanel(); return; }
+            if (uiState.peekMode) { togglePeek(false); return; }
+            closeDrawer();
+            return;
+          }
+          var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+          if (tag === 'input' || tag === 'textarea' || tag === 'select' || isModalOpen()) return;
+
+          if (e.key === '1') {
+            setPage('schedule');
+          } else if (e.key === '2') {
+            setPage('study');
+          } else if ((e.code === 'Space' || e.key === 'p' || e.key === 'P') && uiState.page === 'study') {
+            e.preventDefault();
+            studySettings.playing = !studySettings.playing;
+            syncStudySettingsUI();
+            saveStudySettings();
+          } else if (e.key === 'h' || e.key === 'H') {
+            togglePeek();
+          } else if (e.key === 'ArrowLeft') {
+            document.getElementById('prevMonthBtn').click();
+          } else if (e.key === 'ArrowRight') {
+            document.getElementById('nextMonthBtn').click();
+          } else if (e.key === 't' || e.key === 'T') {
+            document.getElementById('todayBtn').click();
+          }
+        });
+
+        window.addEventListener('resize', resizeCanvas);
+
+        createLedPattern();
+        initBars();
+        resizeCanvas();
+        syncStudySettingsUI();
+        setPage(uiState.page);
+        updateClock();
+        window.setInterval(updateClock, 1000);
+
+        var lastTs = performance.now();
+        function frame(ts) {
+          var dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+          lastTs = ts;
+          updateBg(dt);
+          renderBg();
+          window.requestAnimationFrame(frame);
+        }
+        window.requestAnimationFrame(frame);
+      }
+
+      try {
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', function () {
+            try { init(); } catch (err) { console.error(err); }
+          });
+        } else {
+          init();
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    })();
+  </script>
+  <script>
+    // オフライン対応と、端末内データの自動削除を防ぐための保存リクエスト
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      navigator.serviceWorker.register('./sw.js').catch(function (err) { console.error(err); });
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    }
+  </script>
+</body>
+</html>
