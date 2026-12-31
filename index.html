@@ -1214,6 +1214,163 @@
       flex-shrink: 0;
     }
 
+    /* 学習ページ：背景の帯が進む画面 (z-index: 10) */
+    #studyStage { display: none; }
+
+    body[data-page="study"] #app { display: none; }
+
+    body[data-page="study"] #studyStage {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      overflow: hidden;
+      color: #fff;
+      --halo: 0 0 3px #0c111d, 0 0 6px #0c111d, 0 0 12px #0c111d, 0 1px 2px #0c111d;
+    }
+
+    body.peek-mode #studyStage { display: none !important; }
+
+    .stage-bar {
+      position: absolute;
+      left: 0;
+      top: 0;
+      height: 36px;
+      transform-origin: 0 50%;
+      border: 3px solid #fff;
+      box-shadow: 0 0 0 3px #0c111d, inset 0 0 0 3px #0c111d;
+      pointer-events: none;
+    }
+
+    .stage-fill {
+      height: 100%;
+      width: 0;
+      background: #fff;
+      transition: width 0.6s ease;
+    }
+
+    .stage-text {
+      position: absolute;
+      appearance: none;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: #fff;
+      font: inherit;
+      font-weight: 800;
+      text-shadow: var(--halo);
+      cursor: pointer;
+    }
+
+    .stage-book {
+      left: 16px;
+      top: 14px;
+      min-height: 44px;
+      max-width: calc(100% - 32px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 1rem;
+      text-align: left;
+    }
+
+    .stage-now {
+      display: flex;
+      flex-direction: column;
+      white-space: nowrap;
+      transition: left 0.6s ease, top 0.6s ease;
+    }
+
+    .stage-now strong {
+      font-size: 2.9rem;
+      line-height: 1.05;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stage-now span { font-size: 0.95rem; line-height: 1.4; }
+
+    .stage-total {
+      position: absolute;
+      font-size: 1.2rem;
+      font-weight: 800;
+      text-shadow: var(--halo);
+      transform: translate(-50%, -100%);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stage-add {
+      position: absolute;
+      right: 14px;
+      bottom: 12px;
+      min-width: 60px;
+      height: 60px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 30px;
+      background: #d13c24;
+      color: #fff;
+      font: inherit;
+      font-size: 1.2rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .stage-add.is-word { font-size: 0.9rem; }
+    .stage-add:active { transform: scale(0.95); }
+    #studyStage button:focus-visible { outline: 3px solid #60a5fa; outline-offset: 3px; }
+
+    .stage-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 84px;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px 4px 16px;
+      border-radius: 26px;
+      background: #0c111d;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      font-size: 0.88rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .stage-toast button {
+      min-height: 44px;
+      padding: 0 12px;
+      border: 0;
+      background: transparent;
+      color: #ffb48a;
+      font: inherit;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    body[data-page="study"] .mode-bar {
+      left: 50%;
+      right: auto;
+      bottom: 18px;
+      transform: translateX(-50%);
+      background-color: rgba(12, 17, 29, 0.82);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    body[data-page="study"] .mode-btn { background-color: transparent; text-shadow: none; white-space: nowrap; }
+    body[data-page="study"] .mode-bar { width: max-content; }
+    body[data-page="study"] .mode-btn.active { border-color: #fff; }
+    body[data-page="study"] .settings-toggle-btn { left: 14px; bottom: 20px; min-height: 44px; padding: 8px 14px; box-shadow: none; }
+    body[data-page="study"] .settings-panel { bottom: 78px; max-height: calc(100dvh - 100px); }
+
+    @media (max-width: 374px) {
+      body[data-page="study"] .mode-btn { padding: 7px 10px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .stage-fill, .stage-now { transition: none; }
+    }
+
     @media (max-width: 900px) {
       #app {
         padding: 8px 8px 72px 8px;
@@ -1360,6 +1517,16 @@
     <div class="drawer-backdrop" id="drawerBackdrop"></div>
   </div>
 
+  <!-- 学習ページ：背景の帯が進む画面 (z-index: 10) -->
+  <main id="studyStage" aria-label="学習の進み具合">
+    <div class="stage-bar" id="stageBar" role="progressbar" aria-label="読んだページ" aria-valuemin="0"><div class="stage-fill" id="stageFill"></div></div>
+    <span class="stage-total" id="stageTotal" aria-hidden="true"></span>
+    <button type="button" class="stage-text stage-book" id="stageBook" title="目標を変える"></button>
+    <button type="button" class="stage-text stage-now" id="stageNow" title="記録を見る・直す"><strong id="stagePages">0</strong><span id="stageNote"></span></button>
+    <button type="button" class="stage-add" id="stageAdd"></button>
+    <div class="stage-toast" id="stageToast" role="status" hidden><span id="stageToastText"></span><button type="button" id="stageUndo">元に戻す</button></div>
+  </main>
+
   <!-- 背景鑑賞モード復帰ボタン (z-index: 30) -->
   <button type="button" id="peekExitBtn" class="peek-exit-btn" title="カレンダーを表示 (H)">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1399,7 +1566,7 @@
     </label>
 
     <!-- 3. 透過プリセット -->
-    <div class="setting-field">
+    <div class="setting-field" hidden>
       <span>透過プリセット</span>
       <div class="seg-group cols-3" id="studyPresetSeg">
         <button type="button" class="seg-btn" data-preset="clear">クリア</button>
@@ -1409,7 +1576,7 @@
     </div>
 
     <!-- 4. カードの透明度 -->
-    <label class="setting-field">
+    <label class="setting-field" hidden>
       <div class="setting-head">
         <span>カードの透明度</span>
         <span class="setting-val" id="studyCardTransVal">50%</span>
@@ -1422,7 +1589,7 @@
     </label>
 
     <!-- 5. パネル不透明度 -->
-    <label class="setting-field">
+    <label class="setting-field" hidden>
       <div class="setting-head">
         <span>パネル不透明度</span>
         <span class="setting-val" id="studyPanelOpacityVal">0%</span>
@@ -1431,7 +1598,7 @@
     </label>
 
     <!-- 6. ガラスぼかし -->
-    <label class="setting-field">
+    <label class="setting-field" hidden>
       <div class="setting-head">
         <span>ガラスぼかし</span>
         <span class="setting-val" id="studyBlurVal">0px</span>
@@ -1449,7 +1616,7 @@
     </label>
 
     <!-- 8. 週の始まり -->
-    <div class="setting-field">
+    <div class="setting-field" hidden>
       <span>週の始まり</span>
       <div class="seg-group cols-2" id="studyWeekStartSeg">
         <button type="button" class="seg-btn active" data-week-start="0">日曜</button>
@@ -1464,7 +1631,7 @@
     </label>
 
     <div class="shortcut-hint">
-      1 / 2：予定・学習　Space / P：再生・停止　H：背景を見る　← / →：月移動　T：今日　Esc：閉じる
+      1 / 2：予定・学習　Space / P：再生・停止　H：背景だけ見る　Esc：閉じる
     </div>
   </div>
 
@@ -1498,7 +1665,7 @@
         </div>
 
         <div class="modal-actions">
-          <button type="button" id="resetGoalBtn" class="btn-danger-ghost" hidden>クリア</button>
+          <button type="button" id="resetGoalBtn" class="btn-danger-ghost" hidden>次の本にする</button>
           <button type="button" class="btn-secondary" data-close-modal="goalModal">閉じる</button>
           <button type="submit" class="submit-btn">目標を保存</button>
         </div>
@@ -1558,7 +1725,8 @@
         scheduleEvents: 'calendar_events_v1',
         studySettings: 'study_settings_v2',
         studyGoal: 'study_goal_v1',
-        studyLogs: 'study_logs_v1'
+        studyLogs: 'study_logs_v1',
+        studySince: 'study_since_v1'
       };
 
       var memoryStore = new Map();
@@ -1698,6 +1866,13 @@
 
       var studyLogs = safeStorage.get(STORAGE_KEYS.studyLogs, []);
       if (!Array.isArray(studyLogs)) studyLogs = [];
+
+      /* 「次の本にする」を押した時刻。これより前の記録は、今の本の進み具合に数えない */
+      var studySince = Number(safeStorage.get(STORAGE_KEYS.studySince, 0)) || 0;
+
+      function isCurrentBookLog(log) {
+        return (Number(log.createdAt) || 0) >= studySince;
+      }
 
       var todayInit = getTodayLocal();
       var uiState = {
@@ -1985,7 +2160,7 @@
       function getTotalLoggedPages() {
         var sum = 0;
         for (var i = 0; i < studyLogs.length; i++) {
-          sum += Math.max(0, parseInt(studyLogs[i].pages, 10) || 0);
+          if (isCurrentBookLog(studyLogs[i])) sum += Math.max(0, parseInt(studyLogs[i].pages, 10) || 0);
         }
         return sum;
       }
@@ -1993,7 +2168,7 @@
       function getLoggedPagesByDate(dateKey) {
         var sum = 0;
         for (var i = 0; i < studyLogs.length; i++) {
-          if (studyLogs[i].date === dateKey) {
+          if (studyLogs[i].date === dateKey && isCurrentBookLog(studyLogs[i])) {
             sum += Math.max(0, parseInt(studyLogs[i].pages, 10) || 0);
           }
         }
@@ -2011,10 +2186,11 @@
         if (diffDays < 0) return { status: 'past' };
 
         var daysLeft = diffDays + 1;
-        var dailyTarget = Math.ceil(pages / daysLeft);
         var logged = getTotalLoggedPages();
         var remaining = Math.max(0, pages - logged);
-        var remainingPace = Math.ceil(remaining / daysLeft);
+        // 今日の目標 = 今日読み始める前の残りページ ÷ 残り日数
+        var beforeToday = logged - getLoggedPagesByDate(formatYMD(today));
+        var dailyTarget = Math.ceil(Math.max(0, pages - beforeToday) / daysLeft);
 
         return {
           status: 'ok',
@@ -2024,7 +2200,6 @@
           dailyTarget: dailyTarget,
           logged: logged,
           remaining: remaining,
-          remainingPace: remainingPace,
           completed: logged >= pages
         };
       }
@@ -2060,6 +2235,7 @@
 
       function updateClock() {
         var d = new Date();
+        if (stageDay && stageDay !== formatYMD(d)) renderStage();
         document.getElementById('clockDate').textContent =
           d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日（' + WEEKDAYS[d.getDay()] + '）';
         document.getElementById('clockTime').textContent =
@@ -2168,6 +2344,7 @@
       }
 
       function renderSidePanel() {
+        renderStage();
         var dt = parseYMD(uiState.selectedKey) || getTodayLocal();
         var isStudy = uiState.page === 'study';
         var holiday = getHolidaysForYear(dt.getFullYear())[uiState.selectedKey] || '';
@@ -2324,7 +2501,114 @@
         }
       }
 
+      /* 学習ページ：背景の帯が進む画面 */
+      var stageAddPages = 0;
+      var stageUndoId = null;
+      var stageToastTimer = 0;
+      var stageDay = '';
+
+      function renderStage() {
+        stageDay = formatYMD(getTodayLocal());
+        if (uiState.page !== 'study') return;
+        var el = function (id) { return document.getElementById(id); };
+        var logged = getTotalLoggedPages();
+        var total = studyGoal ? Math.max(1, parseInt(studyGoal.totalPages, 10) || 1) : 0;
+        var stats = getActiveGoalStats();
+        var done = total > 0 && logged >= total;
+        var todayLeft = stats ? Math.max(0, stats.dailyTarget - getLoggedPagesByDate(stageDay)) : 0;
+        var ratio = total ? Math.min(1, logged / total) : 0;
+
+        stageAddPages = !total || done ? 0 : Math.min(total - logged, todayLeft || 1);
+        el('stageBook').textContent = total ? (studyGoal.bookName || '目標を変える') : '目標を設定する';
+        el('stagePages').textContent = String(logged);
+        el('stageNote').textContent = !total ? '本のページ数と期限を決めましょう'
+          : done ? '読み終わりました'
+          : !stats ? '期限を過ぎています'
+          : todayLeft ? '今日はあと' + todayLeft + 'ページ' : '今日の分は終わりました';
+        el('stageNow').setAttribute('aria-label', logged + 'ページ。' + el('stageNote').textContent + '。記録を見る');
+        el('stageTotal').textContent = total && !done ? String(total) : '';
+
+        var add = el('stageAdd');
+        add.textContent = !total ? '目標' : done ? '次の本' : '+' + stageAddPages;
+        add.classList.toggle('is-word', !stageAddPages);
+        add.setAttribute('aria-label', !total ? '目標を設定する' : done ? '次の本を設定する' : stageAddPages + 'ページ記録する');
+
+        /* 帯は左下から右上へ。両端が画面内に入るよう、画面の大きさから角度を決める */
+        var w = window.innerWidth;
+        var h = window.innerHeight;
+        var ax = Math.max(36, w * 0.1);
+        var ay = h - 160;
+        var bx = w - Math.max(44, w * 0.1);
+        var by = Math.min(150, ay - 60);
+        var len = Math.hypot(bx - ax, by - ay);
+        var ang = Math.atan2(by - ay, bx - ax);
+        var bar = el('stageBar');
+        bar.style.width = len + 'px';
+        bar.style.transform = 'translate(' + ax + 'px,' + (ay - 18) + 'px) rotate(' + ang + 'rad)';
+        bar.setAttribute('aria-valuemax', String(total || 1));
+        bar.setAttribute('aria-valuenow', String(Math.min(logged, total || 1)));
+        el('stageFill').style.width = (ratio * 100) + '%';
+        el('stageTotal').style.left = bx + 'px';
+        el('stageTotal').style.top = (by - 20) + 'px';
+
+        /* 数字は帯の先端の横。右半分まで進んだら左側へ移す */
+        var now = el('stageNow');
+        var tx = ax + (bx - ax) * ratio;
+        var ty = ay + (by - ay) * ratio;
+        var nx = -Math.sin(ang) * 34;
+        var ny = Math.cos(ang) * 34;
+        var onLeft = tx > w / 2;
+        now.style.alignItems = onLeft ? 'flex-end' : 'flex-start';
+        var left = onLeft ? tx - nx - now.offsetWidth : tx + nx;
+        var top = onLeft ? ty - ny - now.offsetHeight : ty + ny;
+        now.style.left = Math.max(12, Math.min(w - now.offsetWidth - 12, left)) + 'px';
+        now.style.top = Math.max(60, Math.min(h - 84 - now.offsetHeight, top)) + 'px';
+      }
+
+      function hideStageToast() {
+        window.clearTimeout(stageToastTimer);
+        stageUndoId = null;
+        document.getElementById('stageToast').hidden = true;
+      }
+
+      function addFromStage() {
+        if (stageDay !== formatYMD(getTodayLocal())) renderStage();
+        if (!stageAddPages) {
+          if (studyGoal) startNextBook(); else openGoalModal();
+          return;
+        }
+        var entry = {
+          id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          date: formatYMD(getTodayLocal()),
+          pages: stageAddPages,
+          memo: '',
+          createdAt: Date.now()
+        };
+        studyLogs.push(entry);
+        safeStorage.set(STORAGE_KEYS.studyLogs, studyLogs);
+        renderCalendar();
+        renderSidePanel();
+        window.clearTimeout(stageToastTimer);
+        stageUndoId = entry.id;
+        document.getElementById('stageToastText').textContent = entry.pages + 'ページ記録しました';
+        document.getElementById('stageToast').hidden = false;
+        stageToastTimer = window.setTimeout(hideStageToast, 6000);
+      }
+
+      function startNextBook() {
+        if (!window.confirm('次の本にしますか？\n今の本の記録は履歴に残り、進み具合は0ページから始まります。')) return;
+        hideStageToast();
+        studySince = Date.now();
+        safeStorage.set(STORAGE_KEYS.studySince, studySince);
+        studyGoal = null;
+        safeStorage.set(STORAGE_KEYS.studyGoal, null);
+        renderCalendar();
+        renderSidePanel();
+        openGoalModal();
+      }
+
       function deleteStudyLog(id) {
+        if (id === stageUndoId) hideStageToast();
         studyLogs = studyLogs.filter(function (x) { return x.id !== id; });
         safeStorage.set(STORAGE_KEYS.studyLogs, studyLogs);
         renderCalendar();
@@ -2373,7 +2657,7 @@
           '<div class="calc-sub">残り ' + res.daysLeft + ' 日間（今日を含む）</div>';
 
         if (res.logged > 0) {
-          html += '<div class="calc-sub" style="color:#7dd3fc;margin-top:4px;">残り ' + res.remaining + ' ページ ／ 残りベース目安: ' + res.remainingPace + ' ページ/日</div>';
+          html += '<div class="calc-sub" style="color:#7dd3fc;margin-top:4px;">これまでに ' + res.logged + ' ページ読みました。あと ' + res.remaining + ' ページ</div>';
         }
         box.innerHTML = html;
       }
@@ -2452,7 +2736,7 @@
       }
 
       function openActualModal() {
-        document.getElementById('actualDateInput').value = uiState.selectedKey || formatYMD(getTodayLocal());
+        document.getElementById('actualDateInput').value = uiState.page === 'study' ? formatYMD(getTodayLocal()) : uiState.selectedKey;
         document.getElementById('actualPagesInput').value = '';
         document.getElementById('actualMemoInput').value = '';
         renderActualModalContent();
@@ -2580,12 +2864,13 @@
           closeModal(goalModal);
         });
 
-        document.getElementById('resetGoalBtn').addEventListener('click', function () {
-          studyGoal = null;
-          safeStorage.set(STORAGE_KEYS.studyGoal, null);
-          renderCalendar();
-          renderSidePanel();
-          closeModal(goalModal);
+        document.getElementById('resetGoalBtn').addEventListener('click', startNextBook);
+
+        document.getElementById('stageBook').addEventListener('click', openGoalModal);
+        document.getElementById('stageNow').addEventListener('click', openActualModal);
+        document.getElementById('stageAdd').addEventListener('click', addFromStage);
+        document.getElementById('stageUndo').addEventListener('click', function () {
+          if (stageUndoId) deleteStudyLog(stageUndoId);
         });
 
         document.getElementById('actualForm').addEventListener('submit', function (e) {
@@ -2751,6 +3036,8 @@
           var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
           if (tag === 'input' || tag === 'textarea' || tag === 'select' || isModalOpen()) return;
 
+          if (tag === 'button' && e.code === 'Space') return;
+
           if (e.key === '1') {
             setPage('schedule');
           } else if (e.key === '2') {
@@ -2762,6 +3049,8 @@
             saveStudySettings();
           } else if (e.key === 'h' || e.key === 'H') {
             togglePeek();
+          } else if (uiState.page === 'study') {
+            return;
           } else if (e.key === 'ArrowLeft') {
             document.getElementById('prevMonthBtn').click();
           } else if (e.key === 'ArrowRight') {
@@ -2771,7 +3060,10 @@
           }
         });
 
-        window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('resize', function () {
+          resizeCanvas();
+          renderStage();
+        });
 
         createLedPattern();
         initBars();
