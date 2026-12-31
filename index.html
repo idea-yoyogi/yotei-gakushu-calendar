@@ -1316,14 +1316,49 @@
     }
 
     .stage-add.is-word { font-size: 0.9rem; }
+
+    .stage-step {
+      position: absolute;
+      right: 14px;
+      bottom: 82px;
+      width: 60px;
+      display: flex;
+      flex-direction: column;
+      border-radius: 30px;
+      background: rgba(12, 17, 29, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      overflow: hidden;
+    }
+
+    .stage-step[hidden] { display: none; }
+
+    .stage-step button {
+      height: 50px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: #fff;
+      font: inherit;
+      font-size: 1.6rem;
+      font-weight: 800;
+      line-height: 1;
+      cursor: pointer;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    .stage-step button:active { background: rgba(255, 255, 255, 0.2); }
+    .stage-step button[aria-disabled="true"] { opacity: 0.35; }
+    #studyStage .stage-step button:focus-visible { outline-offset: -4px; border-radius: 26px; }
     .stage-add:active { transform: scale(0.95); }
     #studyStage button:focus-visible { outline: 3px solid #60a5fa; outline-offset: 3px; }
 
     .stage-toast {
       position: absolute;
-      left: 50%;
+      left: 14px;
       bottom: 84px;
-      transform: translateX(-50%);
       display: flex;
       align-items: center;
       gap: 6px;
@@ -1335,6 +1370,9 @@
       font-weight: 700;
       white-space: nowrap;
     }
+
+    .stage-toast.is-top { top: 62px; bottom: auto; }
+    .stage-toast[hidden] { display: none; }
 
     .stage-toast button {
       min-height: 44px;
@@ -1523,6 +1561,7 @@
     <span class="stage-total" id="stageTotal" aria-hidden="true"></span>
     <button type="button" class="stage-text stage-book" id="stageBook" title="目標を変える"></button>
     <button type="button" class="stage-text stage-now" id="stageNow" title="記録を見る・直す"><strong id="stagePages">0</strong><span id="stageNote"></span></button>
+    <div class="stage-step" id="stageStep" role="group" aria-label="記録するページ数の調整" hidden><button type="button" id="stagePlus" aria-label="1ページ増やす">＋</button><button type="button" id="stageMinus" aria-label="1ページ減らす">－</button></div>
     <button type="button" class="stage-add" id="stageAdd"></button>
     <div class="stage-toast" id="stageToast" role="status" hidden><span id="stageToastText"></span><button type="button" id="stageUndo">元に戻す</button></div>
   </main>
@@ -2503,6 +2542,9 @@
 
       /* 学習ページ：背景の帯が進む画面 */
       var stageAddPages = 0;
+      var stageAddMax = 0;
+      var stagePicked = null; /* ＋－で選んだページ数。記録や目標が変わったら今日の残りに戻す */
+      var stagePickKey = '';
       var stageUndoId = null;
       var stageToastTimer = 0;
       var stageDay = '';
@@ -2518,7 +2560,16 @@
         var todayLeft = stats ? Math.max(0, stats.dailyTarget - getLoggedPagesByDate(stageDay)) : 0;
         var ratio = total ? Math.min(1, logged / total) : 0;
 
-        stageAddPages = !total || done ? 0 : Math.min(total - logged, todayLeft || 1);
+        var pickKey = [stageDay, logged, total, todayLeft].join('|');
+        if (pickKey !== stagePickKey) {
+          stagePickKey = pickKey;
+          stagePicked = null;
+        }
+        stageAddMax = !total || done ? 0 : total - logged;
+        stageAddPages = Math.min(stageAddMax, stagePicked || todayLeft || 1);
+        el('stageStep').hidden = !stageAddMax;
+        el('stagePlus').setAttribute('aria-disabled', String(stageAddPages >= stageAddMax));
+        el('stageMinus').setAttribute('aria-disabled', String(stageAddPages <= 1));
         el('stageBook').textContent = total ? (studyGoal.bookName || '目標を変える') : '目標を設定する';
         el('stagePages').textContent = String(logged);
         el('stageNote').textContent = !total ? '本のページ数と期限を決めましょう'
@@ -2558,6 +2609,7 @@
         var nx = -Math.sin(ang) * 34;
         var ny = Math.cos(ang) * 34;
         var onLeft = tx > w / 2;
+        el('stageToast').classList.toggle('is-top', !onLeft); /* 数字と重ならない側に出す */
         now.style.alignItems = onLeft ? 'flex-end' : 'flex-start';
         var left = onLeft ? tx - nx - now.offsetWidth : tx + nx;
         var top = onLeft ? ty - ny - now.offsetHeight : ty + ny;
@@ -2569,6 +2621,37 @@
         window.clearTimeout(stageToastTimer);
         stageUndoId = null;
         document.getElementById('stageToast').hidden = true;
+      }
+
+      function stepStage(delta) {
+        if (!stageAddMax) return;
+        stagePicked = Math.max(1, Math.min(stageAddMax, stageAddPages + delta));
+        renderStage();
+      }
+
+      /* 1回押すと1ページ、長押しで連続して変わる */
+      function bindStageStep(id, delta) {
+        var btn = document.getElementById(id);
+        var timer = 0;
+        var held = false;
+        var stop = function () { window.clearTimeout(timer); };
+        btn.addEventListener('pointerdown', function (e) {
+          if (e.button) return;
+          stop();
+          held = false;
+          timer = window.setTimeout(function repeat() {
+            held = true;
+            stepStage(delta);
+            timer = window.setTimeout(repeat, 80);
+          }, 450);
+        });
+        ['pointerup', 'pointercancel', 'blur'].forEach(function (name) { window.addEventListener(name, stop); });
+        btn.addEventListener('pointerleave', stop);
+        btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+        btn.addEventListener('click', function (e) {
+          if (held && e.detail) { held = false; return; }
+          stepStage(delta);
+        });
       }
 
       function addFromStage() {
@@ -2869,6 +2952,8 @@
         document.getElementById('stageBook').addEventListener('click', openGoalModal);
         document.getElementById('stageNow').addEventListener('click', openActualModal);
         document.getElementById('stageAdd').addEventListener('click', addFromStage);
+        bindStageStep('stagePlus', 1);
+        bindStageStep('stageMinus', -1);
         document.getElementById('stageUndo').addEventListener('click', function () {
           if (stageUndoId) deleteStudyLog(stageUndoId);
         });
